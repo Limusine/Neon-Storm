@@ -1321,5 +1321,201 @@
   document.getElementById('refreshOnlineBtn').onclick = openOnlineHub;
 })();
 </script>
+ <script>
+// === КНОПКА «🎵 СКАЧАТЬ МУЗЫКУ УРОВНЯ» + ПРИВЯЗКА АУДИО К ОНЛАЙН-УРОВНЯМ ===
+(function() {
+  const DB_NAME = 'NeonStormAudioDB';
+  const STORE_NAME = 'tracks';
+
+  function openAudioDB() {
+    return new Promise((res, rej) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(STORE_NAME);
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+  }
+
+  async function saveAudioBlob(key, blob) {
+    try {
+      const db = await openAudioDB();
+      db.transaction(STORE_NAME, 'readwrite').objectStore(STORE_NAME).put(blob, key);
+    } catch (e) {}
+  }
+
+  async function getAudioBlob(key) {
+    try {
+      const db = await openAudioDB();
+      return await new Promise(res => {
+        const req = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(key);
+        req.onsuccess = () => res(req.result || null);
+        req.onerror = () => res(null);
+      });
+    } catch (e) { return null; }
+  }
+
+  // Сжимаем длинный трек в компактный аудио-пакет (если файл > 1.5 МБ), чтобы он влез в онлайн-уровень
+  async function encodeAudioForCloud(blob) {
+    if (!blob) return null;
+    if (blob.size <= 1600000) {
+      return await new Promise(res => {
+        const r = new FileReader();
+        r.onload = () => res(r.result);
+        r.readAsDataURL(blob);
+      });
+    }
+    try {
+      const buf = await audioCtx.decodeAudioData(await blob.arrayBuffer());
+      const off = new OfflineAudioContext(1, Math.min(buf.length, 22050 * 180), 22050);
+      const src = off.createBufferSource();
+      src.buffer = buf;
+      src.connect(off.destination);
+      src.start();
+      const rendered = await off.startRendering();
+      // Конвертируем в компактный 16-bit WAV 22kHz mono
+      const samples = rendered.getChannelData(0);
+      const wavBuf = new ArrayBuffer(44 + samples.length * 2);
+      const view = new DataView(wavBuf);
+      const writeStr = (offSet, s) => { for (let i = 0; i < s.length; i++) view.setUint8(offSet + i, s.charCodeAt(i)); };
+      writeStr(0, 'RIFF'); view.setUint32(4, 36 + samples.length * 2, true);
+      writeStr(8, 'WAVE'); writeStr(12, 'fmt '); view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, 22050, true);
+      view.setUint32(28, 44100, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+      writeStr(36, 'data'); view.setUint32(40, samples.length * 2, true);
+      let pos = 44;
+      for (let i = 0; i < samples.length; i++, pos += 2) {
+        const s = Math.max(-1, Math.min(1, samples.at(i)));
+        view.setInt16(pos, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+      }
+      const wavBlob = new Blob(new Array(wavBuf), { type: 'audio/wav' });
+      return await new Promise(res => {
+        const r = new FileReader();
+        r.onload = () => res(r.result);
+        r.readAsDataURL(wavBlob);
+      });
+    } catch (e) { return null; }
+  }
+
+  // Перехватываем публикацию уровня онлайн, чтобы прикрепить сам звук уровня
+  const origPub = window.publishCurrentMapOnline;
+  if (typeof origPub === 'function') {
+    window.publishCurrentMapOnline = async function() {
+      const title = (document.getElementById('lvlTitle').value || 'Untitled Map').trim();
+      const blob = await getAudioBlob('track_' + title) || await getAudioBlob('last_editor_track');
+      const audioDataUrl = await encodeAudioForCloud(blob);
+      await origPub();
+      // Прикрепляем аудио к только что добавленному уровню в onlineLevels
+      const cache = JSON.parse(localStorage.getItem('neon_mania_online_cache') || 'null');
+      if (Array.isArray(cache) && cache.at(0) && audioDataUrl) {
+        cache.at(0).audioDataUrl = audioDataUrl;
+        localStorage.setItem('neon_mania_online_cache', JSON.stringify(cache));
+        try {
+          await fetch('https://jsonblob.com', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ levels: cache.slice(0, 50) })
+          });
+        } catch (e) {}
+      }
+    };
+  }
+
+  // Функция скачивания музыки уровня на диск + мгновенная загрузка в игру
+  window.downloadAndApplyLevelMusic = async function(lvlTitle, audioDataUrl) {
+    const cleanTitle = (lvlTitle || 'Neon_Track').replace(/\s*\[\d+\.\d+x\]$/, '').trim();
+    let blob = await getAudioBlob('track_' + cleanTitle);
+
+    if (!blob && audioDataUrl) {
+      const resp = await fetch(audioDataUrl);
+      blob = await resp.blob();
+      await saveAudioBlob('track_' + cleanTitle, blob);
+    }
+
+    if (blob) {
+      // 1. Загружаем в текущий движок игры, чтобы сразу играла
+      try {
+        currentAudioBuffer = await audioCtx.decodeAudioData(await blob.arrayBuffer());
+      } catch (e) {}
+      // 2. Скачиваем аудиофайл на компьютер пользователя
+      const ext = (blob.type || '').includes('wav') ? 'wav' : 'mp3';
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${cleanTitle.replace(/\s+/g, '_')}.${ext}`;
+      a.click();
+      alert(`Музыка уровня «${cleanTitle}» скачана и привязана к уровню! 🎵`);
+      return;
+    }
+
+    // Если в старом уровне музыки ещё не было — предлагаем выбрать MP3 с ПК и привязать к уровню
+    const picker = document.createElement('input');
+    picker.type = 'file';
+    picker.accept = 'audio/*';
+    picker.onchange = async e => {
+      const f = e.target.files.item(0);
+      if (!f) return;
+      await saveAudioBlob('track_' + cleanTitle, f);
+      currentAudioBuffer = await audioCtx.decodeAudioData(await f.arrayBuffer());
+      alert(`Трек «${f.name}» привязан к уровню «${cleanTitle}»! Теперь музыка в уровне будет играть всегда.`);
+    };
+    picker.click();
+  };
+
+  // Добавляем кнопку «🎵 Скачать музыку» в каждую карточку онлайн-уровней и локальных уровней
+  const observer = new MutationObserver(() => {
+    const onlineBox = document.getElementById('onlineListBox');
+    if (onlineBox) {
+      const cache = JSON.parse(localStorage.getItem('neon_mania_online_cache') || 'null') || new Array();
+      onlineBox.querySelectorAll(':scope > div').forEach((row, idx) => {
+        if (row.querySelector('.dlMusicBtn')) return;
+        const lvl = cache.at(idx);
+        const btnWrap = row.querySelector('div:last-child');
+        if (!btnWrap || !lvl) return;
+        const mBtn = document.createElement('button');
+        mBtn.className = 'btn dlMusicBtn';
+        mBtn.style.cssText = 'border-color:#facc15;color:#fef08a';
+        mBtn.textContent = '🎵 Скачать музыку';
+        mBtn.onclick = () => downloadAndApplyLevelMusic(lvl.title, lvl.audioDataUrl);
+        btnWrap.insertBefore(mBtn, btnWrap.firstChild);
+      });
+    }
+
+    const localList = document.getElementById('levelList');
+    if (localList) {
+      localList.querySelectorAll('.lvlCard').forEach(card => {
+        if (card.querySelector('.dlMusicLocalBtn')) return;
+        const titleEl = card.querySelector('b');
+        const btnBox = card.querySelector('div:last-child');
+        if (!titleEl || !btnBox) return;
+        const titleText = titleEl.textContent.trim();
+        const mBtn = document.createElement('button');
+        mBtn.className = 'btn dlMusicLocalBtn';
+        mBtn.style.cssText = 'border-color:#facc15;color:#fef08a';
+        mBtn.textContent = '🎵 Музыка уровня';
+        mBtn.onclick = () => downloadAndApplyLevelMusic(titleText, null);
+        btnBox.insertBefore(mBtn, btnBox.firstChild);
+      });
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+
+  // Автоматически подгружаем музыку при запуске любого онлайн-уровня
+  const origPlayOnline = window.playOnlineNow;
+  if (typeof origPlayOnline === 'function') {
+    window.playOnlineNow = async function(idx) {
+      const cache = JSON.parse(localStorage.getItem('neon_mania_online_cache') || 'null') || new Array();
+      const lvl = cache.at(idx);
+      if (lvl && lvl.audioDataUrl) {
+        try {
+          const resp = await fetch(lvl.audioDataUrl);
+          const b = await resp.blob();
+          await saveAudioBlob('track_' + lvl.title.trim(), b);
+          currentAudioBuffer = await audioCtx.decodeAudioData(await b.arrayBuffer());
+        } catch (e) {}
+      }
+      origPlayOnline(idx);
+    };
+  }
+})();
+</script>
 </body>
 </html>
