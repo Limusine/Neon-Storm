@@ -1885,6 +1885,195 @@
     }
   }, true);
 })();
+</script> 
+<script>
+// === ЧЕСТНЫЙ ЖИВОЙ ЛИДЕРБОРД СЛЕВА (РЕАЛЬНЫЕ АККАУНТЫ И СТАРЫЕ РЕКОРДЫ КАРТЫ) ===
+(function() {
+  const CLOUD_URL = 'https://jsonblob.com';
+  let leftBoardMode = localStorage.getItem('neon_left_lb_mode') || 'players'; // 'players' | 'personal' | 'off'
+
+  // 1. Добавляем переключатель режима левого топа прямо в главное меню
+  const menuRow = document.querySelector('#menuScreen .row');
+  if (menuRow) {
+    const modeSel = document.createElement('select');
+    modeSel.className = 'btn';
+    modeSel.style.cssText = 'border-color:#38bdf8;background:#0f172a;color:#e0f2fe;cursor:pointer';
+    modeSel.innerHTML = `
+      <option value="players" ${leftBoardMode === 'players' ? 'selected' : ''}>📊 Слева: Игроки (рекорды)</option>
+      <option value="personal" ${leftBoardMode === 'personal' ? 'selected' : ''}>👤 Слева: Мои старые рекорды</option>
+      <option value="off" ${leftBoardMode === 'off' ? 'selected' : ''}>🚫 Слева: Выкл</option>
+    `;
+    modeSel.onchange = () => {
+      leftBoardMode = modeSel.value;
+      localStorage.setItem('neon_left_lb_mode', leftBoardMode);
+    };
+    menuRow.appendChild(modeSel);
+  }
+
+  // 2. Хранилище реальных рекордов по каждой карте (локально + в облаке)
+  let mapRecordsDB = JSON.parse(localStorage.getItem('neon_map_records_v1') || '{}');
+
+  async function syncMapRecordsFromCloud() {
+    try {
+      const r = await fetch(CLOUD_URL);
+      if (r.ok) {
+        const data = await r.json();
+        if (data && data.mapRecords && typeof data.mapRecords === 'object') {
+          mapRecordsDB = { ...mapRecordsDB, ...data.mapRecords };
+          localStorage.setItem('neon_map_records_v1', JSON.stringify(mapRecordsDB));
+        }
+      }
+    } catch (e) {}
+  }
+
+  async function saveRealMapRun(mapTitle, nick, score, combo) {
+    if (!mapTitle || score <= 0) return;
+    const key = mapTitle.replace(/\s*\[\d+\.\d+x\]$/, '').trim();
+    if (!Array.isArray(mapRecordsDB[key])) mapRecordsDB[key] = new Array();
+
+    // Сохраняем каждую попытку игрока в историю рекордов этой карты
+    mapRecordsDB[key].push({
+      nick: nick || 'Игрок',
+      score: Math.round(score),
+      combo: Math.round(combo),
+      date: Date.now()
+    });
+    // Оставляем топ-30 лучших прохождений на этой карте
+    mapRecordsDB[key].sort((a, b) => b.score - a.score);
+    mapRecordsDB[key] = mapRecordsDB[key].slice(0, 30);
+    localStorage.setItem('neon_map_records_v1', JSON.stringify(mapRecordsDB));
+
+    try {
+      const r = await fetch(CLOUD_URL);
+      let cloudData = {};
+      if (r.ok) cloudData = await r.json();
+      if (!cloudData.mapRecords) cloudData.mapRecords = {};
+      cloudData.mapRecords[key] = mapRecordsDB[key];
+      await fetch(CLOUD_URL, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cloudData)
+      });
+    } catch (e) {}
+  }
+
+  // Перехватываем завершение уровня (если не Autoplay-бот) -> записываем реальный рекорд
+  const origFinishRun = window.finishGame;
+  if (typeof origFinishRun === 'function') {
+    window.finishGame = async function() {
+      origFinishRun();
+      try {
+        const isBot = document.getElementById('resSub') && document.getElementById('resSub').textContent.includes('Autoplay');
+        if (isBot || typeof currentLevel === 'undefined' || !currentLevel) return;
+        const scoreVal = parseInt(((document.getElementById('hudScore') || {}).textContent || '0').replace(/\D/g, ''), 10) || 0;
+        const comboVal = (typeof stats !== 'undefined' && stats && stats.maxCombo) ? stats.maxCombo : 0;
+        const acc = JSON.parse(localStorage.getItem('neon_storm_account') || 'null');
+        const nick = (acc && acc.nick) || localStorage.getItem('neon_mania_nick') || 'Limusine';
+        await saveRealMapRun(currentLevel.title, nick, scoreVal, comboVal);
+      } catch (e) {}
+    };
+  }
+
+  // При старте игры подтягиваем актуальные рекорды этой карты из облака
+  const origStartRun = window.startGame;
+  if (typeof origStartRun === 'function') {
+    window.startGame = function(lvl) {
+      syncMapRecordsFromCloud();
+      origStartRun(lvl);
+    };
+  }
+
+  // 3. Отрисовка левого HUD-лидерборда в реальном времени (только реальные игроки и старые рекорды!)
+  const hudBox = document.createElement('div');
+  hudBox.id = 'realInGameLeaderboard';
+  hudBox.style.cssText = 'position:fixed;left:14px;top:76px;width:235px;z-index:45;pointer-events:none;font-family:"Segoe UI",sans-serif;display:none;flex-direction:column;gap:5px;user-select:none';
+  document.body.appendChild(hudBox);
+
+  setInterval(() => {
+    const gs = document.getElementById('gameScreen');
+    const isPlaying = gs && getComputedStyle(gs).display !== 'none';
+    if (!isPlaying || leftBoardMode === 'off') {
+      hudBox.style.display = 'none';
+      return;
+    }
+    hudBox.style.display = 'flex';
+
+    const myScore = parseInt(((document.getElementById('hudScore') || {}).textContent || '0').replace(/\D/g, ''), 10) || 0;
+    const myCombo = parseInt(((document.getElementById('hudCombo') || {}).textContent || '0').replace(/\D/g, ''), 10) || 0;
+    const acc = JSON.parse(localStorage.getItem('neon_storm_account') || 'null');
+    const myNick = (acc && acc.nick) || localStorage.getItem('neon_mania_nick') || 'Limusine';
+
+    const mapKey = (typeof currentLevel !== 'undefined' && currentLevel && currentLevel.title)
+      ? currentLevel.title.replace(/\s*\[\d+\.\d+x\]$/, '').trim()
+      : '';
+    const allRuns = Array.isArray(mapRecordsDB[mapKey]) ? mapRecordsDB[mapKey] : new Array();
+
+    const totalNotes = (typeof currentLevel !== 'undefined' && currentLevel && Array.isArray(currentLevel.notes)) ? currentLevel.notes.length : 500;
+    const hitCount = (typeof stats !== 'undefined' && stats) ? ((stats.perfect || 0) + (stats.good || 0) + (stats.miss || 0)) : 0;
+    const progress = Math.min(1, Math.max(0.01, hitCount / Math.max(1, totalNotes)));
+
+    let rivals = new Array();
+    if (leftBoardMode === 'players') {
+      // Берём лучший рекорд каждого уникального реального игрока на этой карте
+      const bestByNick = new Map();
+      allRuns.forEach(r => {
+        if (!bestByNick.has(r.nick) || r.score > bestByNick.get(r.nick).score) {
+          bestByNick.set(r.nick, r);
+        }
+      });
+      bestByNick.forEach(r => {
+        rivals.push({
+          label: r.nick === myNick ? `${r.nick} (Рекорд)` : r.nick,
+          score: Math.round(r.score * progress),
+          combo: Math.round(r.combo * progress),
+          isCurrentRun: false
+        });
+      });
+    } else {
+      // Режим «Мои старые рекорды»: показываем все прошлые попытки текущего игрока на этой карте
+      const myOldRuns = allRuns.filter(r => r.nick.toLowerCase() === myNick.toLowerCase()).slice(0, 5);
+      myOldRuns.forEach((r, i) => {
+        rivals.push({
+          label: `PB #${i + 1} (${myNick})`,
+          score: Math.round(r.score * progress),
+          combo: Math.round(r.combo * progress),
+          isCurrentRun: false
+        });
+      });
+    }
+
+    // Добавляем текущую живую попытку игрока
+    rivals.push({ label: myNick, score: myScore, combo: myCombo, isCurrentRun: true });
+    rivals.sort((a, b) => b.score - a.score);
+
+    const visible = rivals.slice(0, 6);
+    const modeTitle = leftBoardMode === 'players' ? 'Рекорды игроков' : 'Старые рекорды (PB)';
+
+    let html = `<div style="font-size:11px;color:#94a3b8;margin-bottom:2px;text-shadow:0 1px 3px #000">
+      <b style="color:#e2e8f0">${modeTitle}</b> (${Math.max(0, rivals.length - 1)} зап.)
+    </div>`;
+
+    visible.forEach((item, idx) => {
+      const rankNum = idx + 1;
+      const borderCol = item.isCurrentRun ? '#38bdf8' : 'rgba(148, 163, 184, 0.35)';
+      const bgCol = item.isCurrentRun ? 'rgba(15, 23, 42, 0.88)' : 'rgba(9, 13, 22, 0.72)';
+      const nameCol = item.isCurrentRun ? '#ffffff' : '#94a3b8';
+
+      html += `<div style="background:${bgCol};border-right:3px solid ${borderCol};padding:5px 9px;border-radius:4px;box-shadow:0 2px 8px rgba(0,0,0,.6)">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span style="font-size:13px;font-weight:700;color:${nameCol};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px">${item.label}</span>
+          <span style="font-size:11px;font-weight:800;color:${item.isCurrentRun ? '#38bdf8' : '#475569'}">#${rankNum}</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:11px;color:${item.isCurrentRun ? '#e2e8f0' : '#64748b'};margin-top:2px;font-variant-numeric:tabular-nums">
+          <span>${item.score.toLocaleString('ru-RU')}</span>
+          <span>${item.combo}x</span>
+        </div>
+      </div>`;
+    });
+
+    hudBox.innerHTML = html;
+  }, 120);
+})();
 </script>
 </body>
 </html>
