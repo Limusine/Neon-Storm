@@ -1,0 +1,1325 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Neon Storm v2.5 — osu!mania Edition</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; font-family: 'Segoe UI', system-ui, sans-serif; }
+  body { background: #060911; color: #f8fafc; height: 100vh; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+  .screen { display: none; width: 100%; height: 100%; flex-direction: column; align-items: center; justify-content: center; }
+  .screen.active { display: flex; }
+
+  #maniaStage {
+    position: relative; width: 364px; height: 100vh; background: rgba(10, 14, 24, 0.94);
+    border-left: 2px solid #38bdf8; border-right: 2px solid #38bdf8;
+    box-shadow: 0 0 40px rgba(56, 189, 248, 0.25); overflow: hidden;
+  }
+  #gameCanvas { display: block; width: 360px; height: 100%; }
+  #maniaHudLeft { position: fixed; top: 18px; left: 24px; font-size: 14px; color: #94a3b8; line-height: 1.7; }
+  #maniaHudRight { position: fixed; top: 18px; right: 24px; text-align: right; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+  .scoreBig { font-size: 32px; font-weight: 800; color: #38bdf8; letter-spacing: 1px; }
+  .accBig { font-size: 18px; font-weight: 700; color: #4ade80; }
+  .pill { background: rgba(15, 23, 42, 0.92); border: 1px solid #334155; padding: 6px 12px; border-radius: 9px; font-size: 13px; }
+  #countdownOverlay {
+    position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    font-size: 96px; font-weight: 900; color: #38bdf8; text-shadow: 0 0 30px rgba(56,189,248,.8); pointer-events: none; z-index: 50;
+  }
+  .card {
+    background: #0f172a; border: 1px solid #1e293b; border-radius: 14px; padding: 20px;
+    width: 92%; max-width: 860px; max-height: 90vh; overflow-y: auto; box-shadow: 0 15px 40px rgba(0,0,0,0.7);
+  }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+  .btn {
+    background: #1e293b; border: 1px solid #334155; color: #f8fafc; padding: 8px 14px;
+    border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; transition: 0.15s;
+  }
+  .btn:hover { border-color: #38bdf8; background: #26354d; }
+  .btn.primary { background: #0284c7; border-color: #38bdf8; }
+  .btn.green { background: #15803d; border-color: #4ade80; }
+  input[type="text"], input[type="number"], select {
+    background: #090d16; border: 1px solid #334155; color: #fff; padding: 7px 10px; border-radius: 7px; font-size: 13px;
+  }
+  #editorCanvas { background: #070b14; border: 1px solid #334155; border-radius: 8px; width: 100%; height: 220px; margin-top: 12px; cursor: pointer; }
+  .lvlItem { display: flex; justify-content: space-between; align-items: center; padding: 10px; background: #090d16; border: 1px solid #1e293b; border-radius: 8px; margin-top: 8px; }
+</style>
+</head>
+<body>
+  <div id="countdownOverlay">5</div>
+
+  <!-- 1. ГЛАВНОЕ МЕНЮ -->
+  <div id="menuScreen" class="screen active">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+        <h1 style="color:#38bdf8;font-size:26px">NEON STORM <span style="font-size:13px;color:#94a3b8">v2.5 • osu!mania 4K</span></h1>
+        <div class="pill" style="border-color:#facc15">Профиль: <b id="totalPpHud" style="color:#facc15;font-size:16px">0 PP</b></div>
+      </div>
+      <div class="row">
+        <span>Скорость нот:</span>
+        <select id="speedSelect">
+          <option value="550">Медленно (18)</option>
+          <option value="780" selected>Средне (24)</option>
+          <option value="1020">Быстро (30)</option>
+        </select>
+        <button class="btn primary" onclick="openEditor()">+ Новый уровень</button>
+        <button class="btn" onclick="document.getElementById('importJson').click()">Импорт .json</button>
+        <input type="file" id="importJson" accept=".json" style="display:none" onchange="importLevel(event)">
+      </div>
+      <div id="levelList" style="margin-top:14px"></div>
+    </div>
+  </div>
+
+  <!-- 2. РЕДАКТОР КАРТ -->
+  <div id="editorScreen" class="screen">
+    <div class="card">
+      <div class="row" style="margin-top:0;justify-content:space-between">
+        <button class="btn" onclick="showScreen('menuScreen')">← В меню</button>
+        <b>Редактор карт (4K: D F H J)</b>
+        <button class="btn green" onclick="playFromEditor()">▶ Играть карту</button>
+      </div>
+      <div class="row">
+        <input type="file" id="audioInput" accept="audio/*" onchange="loadAudioFile(event)">
+        <input type="text" id="lvlTitle" placeholder="Название трека" value="My Mania Map">
+        <label>BPM: <input type="number" id="lvlBpm" value="128" style="width:70px"></label>
+        <label>Сдвиг (мс): <input type="number" id="lvlOffset" value="0" style="width:75px"></label>
+      </div>
+      <div class="row">
+        <label>Чувствительность: <input type="range" id="sensRange" min="1.15" max="2.10" step="0.05" value="1.45"></label>
+        <button class="btn primary" onclick="runSmartAutoMap()">⚡ Умная авторазметка (4 полосы)</button>
+        <button class="btn" onclick="clearNotes()">Очистить</button>
+        <button class="btn" onclick="togglePreviewPlay()">⏯ Прослушать [Пробел]</button>
+        <button class="btn" onclick="saveCurrentLevel()">Сохранить</button>
+        <button class="btn" onclick="exportLevelJson()">Скачать .json</button>
+      </div>
+      <canvas id="editorCanvas" width="820" height="220"></canvas>
+      <p style="font-size:12px;color:#94a3b8;margin-top:8px">Клик — поставить/удалить ноту | Колёсико — перемотка | Во время прослушивания жми D F H J для записи вживую</p>
+    </div>
+  </div>
+
+  <!-- 3. ЭКРАН ИГРЫ OSU!MANIA -->
+  <div id="gameScreen" class="screen">
+    <div id="maniaHudLeft">
+      <b id="hudSongTitle" style="color:#fff">Трек</b><br>
+      Клавиши: <b>D • F • H • J</b><br>
+      Пауза / Выход: <b>ESC</b>
+    </div>
+    <div id="maniaStage"><canvas id="gameCanvas" width="360" height="800"></canvas></div>
+    <div id="maniaHudRight">
+      <div class="scoreBig" id="hudScore">000000</div>
+      <div class="accBig" id="hudAcc">100.00%</div>
+      <div class="pill" style="border-color:#38bdf8">КПС: <b id="kpsCur" style="color:#38bdf8;font-size:16px">0</b> <span style="color:#94a3b8;font-size:11px">(Макс: <b id="kpsMax">0</b>)</span></div>
+    </div>
+  </div>
+
+  <!-- 4. ЭКРАН РЕЗУЛЬТАТОВ -->
+  <div id="resultScreen" class="screen">
+    <div class="card" style="max-width:440px;text-align:center">
+      <h2 style="color:#38bdf8">РЕЗУЛЬТАТ КАРТЫ</h2>
+      <div id="resRank" style="font-size:64px;font-weight:900;color:#facc15;margin:8px 0">S</div>
+      <div id="resDetails" style="font-size:15px;line-height:1.8;color:#cbd5e1"></div>
+      <div class="row" style="justify-content:center;margin-top:16px">
+        <button class="btn primary" onclick="startGame(currentLevel)">Ещё раз</button>
+        <button class="btn" onclick="showScreen('menuScreen')">В меню</button>
+      </div>
+    </div>
+  </div>
+<script>
+  const LANES = new Array('d', 'f', 'h', 'j');
+  const LANE_COLORS = new Array('#38bdf8', '#f8fafc', '#f8fafc', '#38bdf8');
+  let audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  let currentAudioBuffer = null, currentAudioUrl = null;
+  let editorNotes = new Array(), editorScroll = 0, previewSource = null, previewStartTime = 0, previewOffset = 0, isPreviewing = false;
+  let currentLevel = null;
+
+  const OFFICIAL_BELLHART = {
+    title: "Hollow Knight: Silksong — 14. Bellhart [OFFICIAL]",
+    bpm: 128,
+    notes: JSON.parse('[{"time":3.984,"lane":0},{"time":3.984,"lane":1},{"time":4.219,"lane":0},{"time":4.219,"lane":1},{"time":6.094,"lane":0},{"time":6.094,"lane":1},{"time":7.031,"lane":0},{"time":7.031,"lane":1},{"time":7.969,"lane":0},{"time":7.969,"lane":1},{"time":8.203,"lane":0},{"time":8.203,"lane":1},{"time":9.141,"lane":3},{"time":10.078,"lane":0},{"time":10.078,"lane":1},{"time":11.953,"lane":0},{"time":11.953,"lane":1},{"time":12.188,"lane":0},{"time":12.188,"lane":1},{"time":15,"lane":0},{"time":15,"lane":1},{"time":16.172,"lane":0},{"time":16.172,"lane":1},{"time":17.109,"lane":3},{"time":20.156,"lane":0},{"time":20.156,"lane":1},{"time":22.031,"lane":1},{"time":22.031,"lane":2},{"time":22.266,"lane":1},{"time":22.969,"lane":1},{"time":22.969,"lane":2},{"time":23.203,"lane":1},{"time":23.203,"lane":3},{"time":24.141,"lane":0},{"time":24.141,"lane":1},{"time":25.078,"lane":3},{"time":27.188,"lane":0},{"time":27.188,"lane":1},{"time":28.125,"lane":0},{"time":28.125,"lane":1},{"time":30.234,"lane":0},{"time":30.234,"lane":1},{"time":31.172,"lane":0},{"time":31.172,"lane":1},{"time":32.109,"lane":0},{"time":32.109,"lane":1},{"time":32.344,"lane":0},{"time":32.578,"lane":3},{"time":32.813,"lane":3},{"time":33.984,"lane":3},{"time":34.219,"lane":0},{"time":34.219,"lane":1},{"time":34.453,"lane":3},{"time":34.688,"lane":3},{"time":34.922,"lane":3},{"time":35.391,"lane":3},{"time":35.625,"lane":3},{"time":35.859,"lane":3},{"time":36.094,"lane":0},{"time":36.094,"lane":1},{"time":36.563,"lane":3},{"time":36.797,"lane":3},{"time":37.266,"lane":3},{"time":37.5,"lane":3},{"time":37.734,"lane":3},{"time":38.203,"lane":1},{"time":39.141,"lane":1},{"time":39.141,"lane":3},{"time":39.844,"lane":3},{"time":40.078,"lane":1},{"time":42.188,"lane":1},{"time":44.063,"lane":1},{"time":44.297,"lane":0},{"time":44.297,"lane":1},{"time":46.172,"lane":1},{"time":48.047,"lane":3},{"time":52.031,"lane":1},{"time":52.031,"lane":2},{"time":52.969,"lane":3},{"time":53.203,"lane":1},{"time":53.203,"lane":2},{"time":53.672,"lane":2},{"time":55.078,"lane":0},{"time":55.078,"lane":2},{"time":55.547,"lane":1},{"time":55.781,"lane":3},{"time":56.25,"lane":0},{"time":56.25,"lane":1},{"time":57.188,"lane":2},{"time":57.188,"lane":3},{"time":58.125,"lane":1},{"time":58.125,"lane":2},{"time":59.063,"lane":1},{"time":59.063,"lane":2},{"time":59.297,"lane":1},{"time":59.297,"lane":2},{"time":60.234,"lane":0},{"time":60.234,"lane":2},{"time":61.172,"lane":2},{"time":61.641,"lane":0},{"time":64.219,"lane":0},{"time":64.219,"lane":2},{"time":65.156,"lane":0},{"time":65.156,"lane":3},{"time":66.094,"lane":3},{"time":67.031,"lane":2},{"time":67.266,"lane":3},{"time":72.188,"lane":1},{"time":77.813,"lane":0},{"time":78.75,"lane":1},{"time":79.219,"lane":1},{"time":80.156,"lane":1},{"time":84.141,"lane":0},{"time":84.141,"lane":2},{"time":84.375,"lane":0},{"time":85.078,"lane":2},{"time":85.078,"lane":3},{"time":87.188,"lane":2},{"time":87.188,"lane":3},{"time":88.125,"lane":2},{"time":88.125,"lane":3},{"time":90.234,"lane":2},{"time":93.281,"lane":2},{"time":97.266,"lane":3},{"time":98.203,"lane":0},{"time":102.656,"lane":1},{"time":104.297,"lane":3},{"time":110.625,"lane":0},{"time":110.859,"lane":0},{"time":112.266,"lane":0},{"time":120.234,"lane":0},{"time":120.469,"lane":0},{"time":124.219,"lane":0},{"time":124.453,"lane":0},{"time":128.438,"lane":3},{"time":132.188,"lane":0},{"time":132.422,"lane":0}]')
+  };
+
+  let savedLevels = JSON.parse(localStorage.getItem('neon_mania_levels') || 'null') || new Array();
+  if (!savedLevels.some(l => l.title === OFFICIAL_BELLHART.title)) savedLevels.unshift(OFFICIAL_BELLHART);
+  let ppRecords = JSON.parse(localStorage.getItem('neon_mania_pp') || 'null') || {};
+
+  function calcStars(notes) {
+    if (!notes || notes.length < 2) return 0;
+    const dur = Math.max(5, notes.at(notes.length - 1).time - notes.at(0).time);
+    return Number(Math.min(9.99, (notes.length / dur) * 1.12 + Math.log10(notes.length) * 0.42).toFixed(2));
+  }
+
+  function calcMapPP(stars, accPct, maxCmb, totalNotes, misses) {
+    if (stars <= 0 || totalNotes <= 0) return 0;
+    const base = Math.pow(stars, 2.25) * 8.5;
+    const accMult = Math.pow(Math.max(0, accPct) / 100, 3.8);
+    const comboMult = 0.85 + 0.15 * Math.min(1, maxCmb / totalNotes);
+    return Math.round(base * accMult * comboMult * Math.pow(0.97, misses));
+  }
+
+  function updateTotalPP() {
+    const vals = Object.values(ppRecords).sort((a, b) => b - a);
+    let total = 0;
+    vals.forEach((v, i) => { total += v * Math.pow(0.95, i); });
+    document.getElementById('totalPpHud').textContent = `${Math.round(total)} PP`;
+  }
+
+  function showScreen(id) {
+    stopPreview();
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+    document.getElementById(id).classList.add('active');
+    if (id === 'menuScreen') { renderLevelList(); updateTotalPP(); }
+    if (id === 'editorScreen') drawEditor();
+  }
+
+  function renderLevelList() {
+    const box = document.getElementById('levelList'); box.innerHTML = '';
+    savedLevels.forEach((lvl, idx) => {
+      const stars = calcStars(lvl.notes);
+      const bestPP = ppRecords[lvl.title] ? ` • Рекорд: ${ppRecords[lvl.title]} PP` : '';
+      box.innerHTML += `<div class="lvlItem">
+        <div><b>${lvl.title}</b> <span style="color:#38bdf8;font-size:12px">(${stars} ★ • ${lvl.bpm} BPM • ${lvl.notes.length} нот${bestPP})</span></div>
+        <div style="display:flex;gap:6px">
+          <button class="btn green" onclick="playSaved(${idx})">▶ Играть</button>
+          <button class="btn" onclick="editSaved(${idx})">Ред.</button>
+          <button class="btn" onclick="deleteSaved(${idx})">✕</button>
+        </div>
+      </div>`;
+    });
+  }
+  renderLevelList(); updateTotalPP();
+
+  function openEditor() { editorNotes = new Array(); editorScroll = 0; currentAudioBuffer = null; showScreen('editorScreen'); }
+  async function loadAudioFile(e) {
+    const file = e.target.files.item(0); if (!file) return;
+    document.getElementById('lvlTitle').value = file.name.replace(/\.[^/.]+$/, '');
+    currentAudioUrl = URL.createObjectURL(file);
+    currentAudioBuffer = await audioCtx.decodeAudioData(await file.arrayBuffer());
+    drawEditor();
+  }
+
+  async function runSmartAutoMap() {
+    if (!currentAudioBuffer) { alert('Сначала выбери аудиофайл!'); return; }
+    const bpm = Number(document.getElementById('lvlBpm').value) || 128;
+    const offsetSec = (Number(document.getElementById('lvlOffset').value) || 0) / 1000;
+    const sens = Number(document.getElementById('sensRange').value) || 1.45;
+    const stepSec = (60 / bpm) / 2;
+    const bands = new Array(
+      { lane: 0, type: 'lowpass', freq: 150, cd: 0.16 },
+      { lane: 1, type: 'bandpass', freq: 380, cd: 0.15 },
+      { lane: 2, type: 'bandpass', freq: 1400, cd: 0.14 },
+      { lane: 3, type: 'highpass', freq: 3200, cd: 0.12 }
+    );
+    const rawNotes = new Array();
+    for (const b of bands) {
+      const offCtx = new OfflineAudioContext(1, currentAudioBuffer.length, currentAudioBuffer.sampleRate);
+      const src = offCtx.createBufferSource(); src.buffer = currentAudioBuffer;
+      const flt = offCtx.createBiquadFilter(); flt.type = b.type; flt.frequency.value = b.freq; flt.Q.value = 1.2;
+      src.connect(flt); flt.connect(offCtx.destination); src.start(0);
+      const ch = (await offCtx.startRendering()).getChannelData(0);
+      const win = Math.floor(currentAudioBuffer.sampleRate * 0.01);
+      const energies = new Array();
+      for (let i = 0; i < ch.length; i += win) {
+        let s = 0; for (let j = 0; j < win && i + j < ch.length; j++) s += ch.at(i + j) * ch.at(i + j);
+        energies.push(Math.sqrt(s / win));
+      }
+      let lastT = -1;
+      for (let i = 2; i < energies.length - 1; i++) {
+        let sum = 0, cnt = 0;
+        for (let k = Math.max(0, i - 40); k < i; k++) { sum += energies.at(k); cnt++; }
+        const avg = cnt ? sum / cnt : 0, cur = energies.at(i);
+        if (cur > energies.at(i - 1) && cur >= energies.at(i + 1) && cur > avg * sens && cur > 0.014) {
+          const snap = Math.max(0, Number((offsetSec + Math.round((i * 0.01 - offsetSec) / stepSec) * stepSec).toFixed(3)));
+          if (snap - lastT >= b.cd) { rawNotes.push({ time: snap, lane: b.lane }); lastT = snap; }
+        }
+      }
+    }
+    rawNotes.sort((a, b) => a.time - b.time);
+    editorNotes = new Array();
+    for (const n of rawNotes) {
+      const same = editorNotes.filter(x => Math.abs(x.time - n.time) < 0.02);
+      if (same.length < 2 && !same.some(x => x.lane === n.lane)) editorNotes.push(n);
+    }
+    drawEditor();
+  }
+  const edCv = document.getElementById('editorCanvas'), edCtx = edCv.getContext('2d');
+  function drawEditor() {
+    edCtx.fillStyle = '#070b14'; edCtx.fillRect(0, 0, edCv.width, edCv.height);
+    const beatSec = 60 / (Number(document.getElementById('lvlBpm').value) || 128);
+    for (let t = Math.floor(editorScroll); t < editorScroll + 7; t += beatSec / 2) {
+      const x = (t - editorScroll) * 140;
+      edCtx.strokeStyle = Math.abs((t / beatSec) % 1) < 0.05 ? '#334155' : '#1e293b';
+      edCtx.beginPath(); edCtx.moveTo(x, 0); edCtx.lineTo(x, edCv.height); edCtx.stroke();
+    }
+    for (let l = 0; l < 4; l++) {
+      edCtx.strokeStyle = '#1e293b'; edCtx.strokeRect(0, l * 55, edCv.width, 55);
+      edCtx.fillStyle = '#64748b'; edCtx.font = 'bold 13px sans-serif'; edCtx.fillText(LANES.at(l).toUpperCase(), 10, l * 55 + 32);
+    }
+    editorNotes.forEach(n => {
+      const x = (n.time - editorScroll) * 140;
+      if (x >= -10 && x <= edCv.width + 10) { edCtx.fillStyle = LANE_COLORS.at(n.lane); edCtx.fillRect(x - 6, n.lane * 55 + 10, 12, 35); }
+    });
+    if (isPreviewing) {
+      const curT = previewOffset + (audioCtx.currentTime - previewStartTime);
+      const px = (curT - editorScroll) * 140;
+      edCtx.strokeStyle = '#ef4444'; edCtx.lineWidth = 2; edCtx.beginPath(); edCtx.moveTo(px, 0); edCtx.lineTo(px, edCv.height); edCtx.stroke();
+      if (px > edCv.width * 0.8) editorScroll = curT - 1;
+      requestAnimationFrame(drawEditor);
+    }
+  }
+
+  edCv.onwheel = e => { e.preventDefault(); editorScroll = Math.max(0, editorScroll + (e.deltaY > 0 ? 0.5 : -0.5)); drawEditor(); };
+  edCv.onclick = e => {
+    const r = edCv.getBoundingClientRect();
+    const lane = Math.min(3, Math.floor(((e.clientY - r.top) * (edCv.height / r.height)) / 55));
+    const time = Number((editorScroll + ((e.clientX - r.left) * (edCv.width / r.width)) / 140).toFixed(3));
+    const idx = editorNotes.findIndex(n => n.lane === lane && Math.abs(n.time - time) < 0.08);
+    if (idx >= 0) editorNotes.splice(idx, 1); else editorNotes.push({ time, lane });
+    editorNotes.sort((a, b) => a.time - b.time); drawEditor();
+  };
+
+  function togglePreviewPlay() {
+    if (isPreviewing) { stopPreview(); drawEditor(); return; }
+    if (!currentAudioBuffer) return;
+    previewSource = audioCtx.createBufferSource(); previewSource.buffer = currentAudioBuffer; previewSource.connect(audioCtx.destination);
+    previewOffset = editorScroll; previewStartTime = audioCtx.currentTime; previewSource.start(0, previewOffset); isPreviewing = true; drawEditor();
+  }
+  function stopPreview() { if (previewSource) { try { previewSource.stop(); } catch (e) {} previewSource = null; } isPreviewing = false; }
+  function clearNotes() { editorNotes = new Array(); drawEditor(); }
+  function buildLevelObj() { return { title: document.getElementById('lvlTitle').value || 'Без названия', bpm: Number(document.getElementById('lvlBpm').value) || 128, notes: editorNotes.slice() }; }
+  function saveCurrentLevel() { savedLevels.push(buildLevelObj()); localStorage.setItem('neon_mania_levels', JSON.stringify(savedLevels)); alert('Карта сохранена!'); }
+  function exportLevelJson() {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(buildLevelObj())], { type: 'application/json' }));
+    a.download = `${document.getElementById('lvlTitle').value || 'map'}.json`; a.click();
+  }
+  function importLevel(e) {
+    const f = e.target.files.item(0); if (!f) return;
+    const r = new FileReader(); r.onload = () => { savedLevels.push(JSON.parse(r.result)); renderLevelList(); }; r.readAsText(f);
+  }
+  function playSaved(idx) { startGame(savedLevels.at(idx)); }
+  function editSaved(idx) { const l = savedLevels.at(idx); document.getElementById('lvlTitle').value = l.title; document.getElementById('lvlBpm').value = l.bpm; editorNotes = l.notes.slice(); showScreen('editorScreen'); }
+  function deleteSaved(idx) { savedLevels.splice(idx, 1); localStorage.setItem('neon_mania_levels', JSON.stringify(savedLevels)); renderLevelList(); }
+  function playFromEditor() { startGame(buildLevelObj()); }
+  const gCv = document.getElementById('gameCanvas'), gCtx = gCv.getContext('2d');
+  const heldKeys = new Array(false, false, false, false);
+  const clickTimes = new Array();
+  let gameNotes = new Array(), gameActive = false, gameStartT = 0, gameSrc = null, cdTimer = null;
+  let score = 0, combo = 0, maxCombo = 0, maxKps = 0, hits = { perf: 0, good: 0, miss: 0 }, judgeText = '', judgeColor = '#fff', judgeAlpha = 0;
+
+  setInterval(() => {
+    const now = performance.now();
+    while (clickTimes.length > 0 && now - clickTimes.at(0) > 1000) clickTimes.shift();
+    if (clickTimes.length > maxKps) maxKps = clickTimes.length;
+    document.getElementById('kpsCur').textContent = clickTimes.length;
+    document.getElementById('kpsMax').textContent = maxKps;
+  }, 60);
+
+  function startGame(lvl) {
+    clearInterval(cdTimer);
+    if (gameSrc) { try { gameSrc.stop(); } catch (e) {} gameSrc = null; }
+    currentLevel = lvl; gCv.height = window.innerHeight;
+    document.getElementById('hudSongTitle').textContent = lvl.title;
+    gameNotes = lvl.notes.map(n => ({ time: Number((n.time + 5).toFixed(3)), lane: n.lane, hit: false }));
+    score = 0; combo = 0; maxCombo = 0; maxKps = 0; hits = { perf: 0, good: 0, miss: 0 }; judgeAlpha = 0;
+    showScreen('gameScreen');
+
+    gameStartT = audioCtx.currentTime; gameActive = true; requestAnimationFrame(gameLoop);
+    const cdEl = document.getElementById('countdownOverlay');
+    let sec = 5; cdEl.textContent = sec; cdEl.style.display = 'flex';
+    cdTimer = setInterval(() => {
+      sec--;
+      if (sec > 0) { cdEl.textContent = sec; }
+      else {
+        clearInterval(cdTimer); cdEl.style.display = 'none';
+        if (currentAudioBuffer && gameActive) {
+          gameSrc = audioCtx.createBufferSource(); gameSrc.buffer = currentAudioBuffer;
+          gameSrc.connect(audioCtx.destination); gameSrc.start(0);
+        }
+      }
+    }, 1000);
+  }
+
+  function gameLoop() {
+    if (!gameActive) return;
+    const now = audioCtx.currentTime - gameStartT;
+    const scrollSpd = Number(document.getElementById('speedSelect').value) || 780;
+    const hitY = gCv.height - 95;
+
+    gCtx.fillStyle = '#090d18'; gCtx.fillRect(0, 0, 360, gCv.height);
+    for (let l = 0; l < 4; l++) {
+      const x = l * 90;
+      if (heldKeys.at(l)) {
+        const grd = gCtx.createLinearGradient(0, hitY, 0, hitY - 260);
+        grd.addColorStop(0, 'rgba(56, 189, 248, 0.35)'); grd.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        gCtx.fillStyle = grd; gCtx.fillRect(x, hitY - 260, 90, 260);
+      }
+      gCtx.strokeStyle = '#1e293b'; gCtx.strokeRect(x, 0, 90, gCv.height);
+      gCtx.fillStyle = heldKeys.at(l) ? LANE_COLORS.at(l) : '#1e293b'; gCtx.fillRect(x + 6, hitY - 10, 78, 22);
+      gCtx.fillStyle = heldKeys.at(l) ? '#000' : '#94a3b8'; gCtx.font = 'bold 14px sans-serif'; gCtx.textAlign = 'center';
+      gCtx.fillText(LANES.at(l).toUpperCase(), x + 45, hitY + 6);
+    }
+    gCtx.strokeStyle = '#38bdf8'; gCtx.lineWidth = 2; gCtx.beginPath(); gCtx.moveTo(0, hitY); gCtx.lineTo(360, hitY); gCtx.stroke();
+
+    let remaining = 0;
+    gameNotes.forEach(n => {
+      if (n.hit) return;
+      const diff = n.time - now;
+      if (diff < -0.18) { n.hit = true; combo = 0; hits.miss++; judgeText = 'MISS'; judgeColor = '#ef4444'; judgeAlpha = 1; return; }
+      remaining++;
+      const y = hitY - diff * scrollSpd;
+      if (y > -30 && y < gCv.height + 30) { gCtx.fillStyle = LANE_COLORS.at(n.lane); gCtx.fillRect(n.lane * 90 + 6, y - 11, 78, 22); }
+    });
+
+    if (combo > 0) {
+      gCtx.fillStyle = 'rgba(255,255,255,0.85)'; gCtx.font = '900 44px sans-serif'; gCtx.textAlign = 'center';
+      gCtx.fillText(combo, 180, gCv.height * 0.42);
+    }
+    if (judgeAlpha > 0) {
+      gCtx.fillStyle = judgeColor; gCtx.globalAlpha = judgeAlpha; gCtx.font = '800 22px sans-serif'; gCtx.textAlign = 'center';
+      gCtx.fillText(judgeText, 180, gCv.height * 0.50); gCtx.globalAlpha = 1; judgeAlpha = Math.max(0, judgeAlpha - 0.04);
+    }
+
+    const total = hits.perf + hits.good + hits.miss;
+    const acc = total ? ((hits.perf * 100 + hits.good * 65) / total).toFixed(2) : '100.00';
+    document.getElementById('hudScore').textContent = String(score).padStart(6, '0');
+    document.getElementById('hudAcc').textContent = `${acc}%`;
+
+    if (remaining === 0 && gameNotes.length > 0) { setTimeout(finishGame, 800); gameActive = false; return; }
+    requestAnimationFrame(gameLoop);
+  }
+  function finishGame() {
+    if (gameSrc) { try { gameSrc.stop(); } catch (e) {} }
+    const total = (hits.perf + hits.good + hits.miss) || 1;
+    const acc = Number(((hits.perf * 100 + hits.good * 65) / total).toFixed(2));
+    const rank = acc >= 95 ? 'S' : acc >= 88 ? 'A' : acc >= 75 ? 'B' : 'C';
+    const stars = calcStars(currentLevel.notes);
+    const earnedPP = calcMapPP(stars, acc, maxCombo, total, hits.miss);
+    const prevBest = ppRecords[currentLevel.title] || 0;
+    const isNew = earnedPP > prevBest;
+    if (isNew) { ppRecords[currentLevel.title] = earnedPP; localStorage.setItem('neon_mania_pp', JSON.stringify(ppRecords)); }
+
+    document.getElementById('resRank').textContent = rank;
+    document.getElementById('resDetails').innerHTML = `
+      Счёт: <b>${score}</b> • Точность: <b>${acc}%</b> • Макс. комбо: <b>${maxCombo}</b><br>
+      Идеально: ${hits.perf} | Хорошо: ${hits.good} | Промахи: ${hits.miss}<br>
+      <div style="margin-top:8px;padding:8px;border-radius:8px;background:#090d16;border:1px solid #facc15">
+        Сложность: <b style="color:#38bdf8">${stars} ★</b> • Пик: <b style="color:#38bdf8">${maxKps} КПС</b> • Награда: <b style="color:#facc15;font-size:18px">+${earnedPP} PP</b>
+        ${isNew ? '<span style="color:#4ade80;font-size:12px"> (РЕКОРД!)</span>' : ''}
+      </div>`;
+    showScreen('resultScreen');
+  }
+
+  window.addEventListener('keydown', e => {
+    if (e.repeat) return;
+    const mapCode = { 'KeyD': 0, 'KeyF': 1, 'KeyH': 2, 'KeyJ': 3 };
+    const lane = mapCode[e.code] !== undefined ? mapCode[e.code] : -1;
+
+    if (e.key === 'Escape' && gameActive) {
+      gameActive = false; clearInterval(cdTimer); document.getElementById('countdownOverlay').style.display = 'none';
+      if (gameSrc) try { gameSrc.stop(); } catch (err) {} showScreen('menuScreen'); return;
+    }
+    if (e.code === 'Space' && document.getElementById('editorScreen').classList.contains('active')) { e.preventDefault(); togglePreviewPlay(); return; }
+
+    if (lane >= 0) {
+      heldKeys[lane] = true;
+      clickTimes.push(performance.now());
+      if (isPreviewing) {
+        editorNotes.push({ time: Number((previewOffset + (audioCtx.currentTime - previewStartTime)).toFixed(3)), lane });
+      }
+      if (gameActive) {
+        const now = audioCtx.currentTime - gameStartT;
+        const target = gameNotes.find(n => !n.hit && n.lane === lane && Math.abs(n.time - now) <= 0.16);
+        if (target) {
+          target.hit = true;
+          const diff = Math.abs(target.time - now);
+          combo++; if (combo > maxCombo) maxCombo = combo;
+          if (diff <= 0.065) { score += 300 + combo * 5; hits.perf++; judgeText = '300 • PERFECT'; judgeColor = '#38bdf8'; }
+          else { score += 150 + combo * 2; hits.good++; judgeText = '100 • GOOD'; judgeColor = '#4ade80'; }
+          judgeAlpha = 1;
+        }
+      }
+    }
+  });
+
+  window.addEventListener('keyup', e => {
+    const mapCode = { 'KeyD': 0, 'KeyF': 1, 'KeyH': 2, 'KeyJ': 3 };
+    const lane = mapCode[e.code] !== undefined ? mapCode[e.code] : -1;
+    if (lane >= 0) heldKeys[lane] = false;
+  });
+</script>
+<script>
+// === РЕЖИМ AUTOPLAY BOT НА КЛАВИШУ [L] (БЕЗ НАГРАДЫ PP) ===
+(function() {
+  let botEnabled = false;
+  let botUsedThisRun = false;
+
+  // Плашка статуса бота в левом нижнем углу
+  const botBanner = document.createElement('div');
+  botBanner.style.cssText = 'position:fixed;bottom:18px;left:24px;z-index:999;background:rgba(15,23,42,.92);border:1px solid #334155;padding:7px 13px;border-radius:10px;font-family:sans-serif;font-size:12px;color:#94a3b8';
+  botBanner.innerHTML = 'Бот (Autoplay): <b>ВЫКЛ [L]</b>';
+  document.body.appendChild(botBanner);
+
+  function updateBotHud() {
+    if (botEnabled) {
+      botBanner.style.borderColor = '#facc15';
+      botBanner.style.color = '#fef08a';
+      botBanner.innerHTML = '🤖 <b>AUTOPLAY BOT ВКЛ [L]</b> • <span style="color:#f87171">Награда PP за раунд отключена</span>';
+    } else if (botUsedThisRun && typeof gameActive !== 'undefined' && gameActive) {
+      botBanner.style.borderColor = '#f87171';
+      botBanner.innerHTML = 'Бот: <b>ВЫКЛ [L]</b> • <span style="color:#f87171">Бот использовался (0 PP)</span>';
+    } else {
+      botBanner.style.borderColor = '#334155';
+      botBanner.style.color = '#94a3b8';
+      botBanner.innerHTML = 'Бот (Autoplay): <b>ВЫКЛ [L]</b>';
+    }
+  }
+
+  // Перехват клавиши L (и русской Д)
+  window.addEventListener('keydown', e => {
+    if (e.repeat) return;
+    if (e.code === 'KeyL' || e.key.toLowerCase() === 'l' || e.key.toLowerCase() === 'д') {
+      botEnabled = !botEnabled;
+      if (botEnabled && typeof gameActive !== 'undefined' && gameActive) botUsedThisRun = true;
+      updateBotHud();
+    }
+  }, true);
+
+  // Сброс флага использования бота при новом старте карты
+  const oldStart = window.startGame;
+  if (typeof oldStart === 'function') {
+    window.startGame = function(lvl) {
+      botUsedThisRun = botEnabled;
+      updateBotHud();
+      oldStart(lvl);
+    };
+  }
+
+  // Цикл автопрохождения нот ботом
+  setInterval(() => {
+    if (!botEnabled || typeof gameActive === 'undefined' || !gameActive || typeof gameNotes === 'undefined') return;
+    botUsedThisRun = true;
+    const now = audioCtx.currentTime - gameStartT;
+
+    for (let i = 0; i < gameNotes.length; i++) {
+      const n = gameNotes.at(i);
+      if (!n.hit && Math.abs(n.time - now) <= 0.025) {
+        n.hit = true;
+        combo++;
+        if (combo > maxCombo) maxCombo = combo;
+        score += 300 + combo * 5;
+        hits.perf++;
+        judgeText = 'BOT • 300';
+        judgeColor = '#facc15';
+        judgeAlpha = 1;
+
+        // Визуальный клик клавиши и учёт в КПС
+        heldKeys[n.lane] = true;
+        clickTimes.push(performance.now());
+        setTimeout(() => { heldKeys[n.lane] = false; }, 65);
+      }
+    }
+  }, 10);
+
+  // Обнуление награды PP и рекорда, если бот был включён в этом раунде
+  const oldFinish = window.finishGame;
+  if (typeof oldFinish === 'function') {
+    window.finishGame = function() {
+      const savedBefore = JSON.parse(localStorage.getItem('neon_mania_pp') || 'null') || {};
+      oldFinish();
+      if (botUsedThisRun && typeof currentLevel !== 'undefined' && currentLevel) {
+        // Откатываем запись рекорда в localStorage, чтобы бот не накручивал PP
+        localStorage.setItem('neon_mania_pp', JSON.stringify(savedBefore));
+        ppRecords = savedBefore;
+        if (typeof updateTotalPP === 'function') updateTotalPP();
+
+        const det = document.getElementById('resDetails');
+        if (det) {
+          det.innerHTML += '<div style="margin-top:8px;padding:7px;border-radius:8px;background:rgba(185,28,28,.35);border:1px solid #f87171;color:#fecaca;font-size:13px">🤖 Пройдено с ботом <b>[L]</b> — награда <b>0 PP</b> (рекорд не засчитан)</div>';
+        }
+      }
+      updateBotHud();
+    };
+  }
+})();
+</script>
+<script>
+// === ОБНОВЛЕНИЕ: СПИДАПЫ / RATE MODIFIER (0.75x — 1.50x DT) ===
+(function() {
+  const RATES = new Array(0.75, 1.0, 1.15, 1.25, 1.35, 1.5);
+  let rateIdx = 1; // По умолчанию 1.0x
+
+  // Виджет выбора спидапа в верхнем левом углу
+  const rateBox = document.createElement('div');
+  rateBox.style.cssText = 'position:fixed;top:18px;left:24px;z-index:999;background:rgba(15,23,42,.94);border:1px solid #38bdf8;padding:8px 14px;border-radius:10px;font-family:sans-serif;font-size:13px;color:#fff;display:flex;gap:8px;align-items:center;box-shadow:0 4px 16px rgba(0,0,0,.6)';
+  rateBox.innerHTML = `<span>Спидап: <b id="rateVal" style="color:#38bdf8;font-size:15px">1.00x</b></span>
+    <button id="rateDown" style="background:#1e293b;border:1px solid #475569;color:#fff;padding:3px 8px;border-radius:6px;cursor:pointer;font-weight:700">-</button>
+    <button id="rateUp" style="background:#0284c7;border:none;color:#fff;padding:3px 8px;border-radius:6px;cursor:pointer;font-weight:700">+</button>`;
+  document.body.appendChild(rateBox);
+
+  function getRate() { return RATES.at(rateIdx); }
+
+  function updateRateHud() {
+    const r = getRate();
+    const el = document.getElementById('rateVal');
+    if (!el) return;
+    el.textContent = r === 1.5 ? '1.50x (DT)' : r === 0.75 ? '0.75x (HT)' : `${r.toFixed(2)}x`;
+    el.style.color = r > 1 ? '#facc15' : r < 1 ? '#94a3b8' : '#38bdf8';
+    rateBox.style.borderColor = r > 1 ? '#facc15' : '#38bdf8';
+  }
+
+  document.getElementById('rateDown').onclick = () => { if (rateIdx > 0) { rateIdx--; updateRateHud(); } };
+  document.getElementById('rateUp').onclick = () => { if (rateIdx < RATES.length - 1) { rateIdx++; updateRateHud(); } };
+
+  // Переключение спидапа клавишами [ и ] в меню
+  window.addEventListener('keydown', e => {
+    if (typeof gameActive !== 'undefined' && gameActive) return;
+    if (e.code === 'BracketLeft' && rateIdx > 0) { rateIdx--; updateRateHud(); }
+    if (e.code === 'BracketRight' && rateIdx < RATES.length - 1) { rateIdx++; updateRateHud(); }
+  });
+
+  // Скрываем плашку выбора спидапа во время самой игры, чтобы не мешала HUD слева
+  setInterval(() => {
+    const inGame = typeof gameActive !== 'undefined' && gameActive;
+    rateBox.style.display = inGame ? 'none' : 'flex';
+  }, 150);
+
+  // Перехват запуска уровня с учётом выбранного спидапа
+  const prevStart = window.startGame;
+  if (typeof prevStart === 'function') {
+    window.startGame = function(lvl) {
+      const rate = getRate();
+      if (rate === 1.0) {
+        prevStart(lvl);
+        return;
+      }
+      // Масштабируем тайминги нот и BPM под новый спидап
+      const ratedLvl = {
+        title: `${lvl.title} [${rate.toFixed(2)}x]`,
+        bpm: Math.round((lvl.bpm || 128) * rate),
+        notes: lvl.notes.map(n => ({
+          time: Number((n.time / rate).toFixed(3)),
+          lane: n.lane
+        }))
+      };
+      prevStart(ratedLvl);
+
+      // Ускоряем/замедляем звук через playbackRate сразу после старта аудио (через 5.05 сек)
+      setTimeout(() => {
+        if (typeof gameSrc !== 'undefined' && gameSrc && gameSrc.playbackRate) {
+          gameSrc.playbackRate.value = rate;
+        }
+      }, 5050);
+    };
+  }
+})();
+</script>
+<script>
+// === МУЛЬТИЯЗЫЧНОСТЬ: 10 ЯЗЫКОВ (RU, EN, ES, UK, PL, ZH, KO, JA, DE, FR) ===
+(function() {
+  const LANGS = {
+    ru: {
+      flag: '🇷🇺 Русский', speed: 'Скорость нот:', slow: 'Медленно (18)', mid: 'Средне (24)', fast: 'Быстро (30)',
+      newLvl: '+ Новый уровень', imp: 'Импорт .json', back: '← В меню', edTitle: 'Редактор карт (4K: D F H J)',
+      playMap: '▶ Играть карту', sens: 'Чувствительность:', autoMap: '⚡ Умная авторазметка (4 полосы)',
+      clear: 'Очистить', preview: '⏯ Прослушать [Пробел]', save: 'Сохранить', dl: 'Скачать .json',
+      resTitle: 'РЕЗУЛЬТАТ КАРТЫ', again: 'Ещё раз', menu: 'В меню', play: '▶ Играть', edit: 'Ред.',
+      keys: 'Клавиши:', pause: 'Пауза / Выход:', prof: 'Профиль:', rate: 'Спидап:', botOff: 'Бот (Autoplay): ВЫКЛ [L]'
+    },
+    en: {
+      flag: '🇬🇧 English', speed: 'Scroll Speed:', slow: 'Slow (18)', mid: 'Normal (24)', fast: 'Fast (30)',
+      newLvl: '+ New Level', imp: 'Import .json', back: '← Menu', edTitle: 'Beatmap Editor (4K: D F H J)',
+      playMap: '▶ Play Map', sens: 'Sensitivity:', autoMap: '⚡ Smart Auto-Map (4 Bands)',
+      clear: 'Clear', preview: '⏯ Preview [Space]', save: 'Save', dl: 'Download .json',
+      resTitle: 'MAP RESULTS', again: 'Retry', menu: 'Menu', play: '▶ Play', edit: 'Edit',
+      keys: 'Keys:', pause: 'Pause / Exit:', prof: 'Profile:', rate: 'Speedup:', botOff: 'Autoplay Bot: OFF [L]'
+    },
+    es: {
+      flag: '🇪🇸 Español', speed: 'Velocidad:', slow: 'Lento (18)', mid: 'Normal (24)', fast: 'Rápido (30)',
+      newLvl: '+ Nuevo nivel', imp: 'Importar .json', back: '← Menú', edTitle: 'Editor de mapas (4K: D F H J)',
+      playMap: '▶ Jugar mapa', sens: 'Sensibilidad:', autoMap: '⚡ Auto-mapeo inteligente',
+      clear: 'Limpiar', preview: '⏯ Escuchar [Espacio]', save: 'Guardar', dl: 'Descargar .json',
+      resTitle: 'RESULTADOS', again: 'Reintentar', menu: 'Menú', play: '▶ Jugar', edit: 'Editar',
+      keys: 'Teclas:', pause: 'Pausa / Salir:', prof: 'Perfil:', rate: 'Velocidad:', botOff: 'Bot Autoplay: OFF [L]'
+    },
+    uk: {
+      flag: '🇺🇦 Українська', speed: 'Швидкість нот:', slow: 'Повільно (18)', mid: 'Середньо (24)', fast: 'Швидко (30)',
+      newLvl: '+ Новий рівень', imp: 'Імпорт .json', back: '← В меню', edTitle: 'Редактор карт (4K: D F H J)',
+      playMap: '▶ Грати карту', sens: 'Чутливість:', autoMap: '⚡ Розумна авторозмітка',
+      clear: 'Очистити', preview: '⏯ Прослухати [Пробіл]', save: 'Зберегти', dl: 'Завантажити .json',
+      resTitle: 'РЕЗУЛЬТАТ КАРТИ', again: 'Ще раз', menu: 'В меню', play: '▶ Грати', edit: 'Ред.',
+      keys: 'Клавіші:', pause: 'Пауза / Вихід:', prof: 'Профіль:', rate: 'Спідап:', botOff: 'Бот (Autoplay): ВИМК [L]'
+    },
+    pl: {
+      flag: '🇵🇱 Polski', speed: 'Prędkość nut:', slow: 'Wolno (18)', mid: 'Średnio (24)', fast: 'Szybko (30)',
+      newLvl: '+ Nowy poziom', imp: 'Importuj .json', back: '← Menu', edTitle: 'Edytor map (4K: D F H J)',
+      playMap: '▶ Graj mapę', sens: 'Czułość:', autoMap: '⚡ Inteligentne auto-mapowanie',
+      clear: 'Wyczyść', preview: '⏯ Podgląd [Spacja]', save: 'Zapisz', dl: 'Pobierz .json',
+      resTitle: 'WYNIK MAPY', again: 'Jeszcze raz', menu: 'Menu', play: '▶ Graj', edit: 'Edytuj',
+      keys: 'Klawisze:', pause: 'Pauza / Wyjście:', prof: 'Profil:', rate: 'Przyspieszenie:', botOff: 'Bot Autoplay: WYŁ [L]'
+    },
+    zh: {
+      flag: '🇨🇳 中文', speed: '下落速度:', slow: '慢速 (18)', mid: '中速 (24)', fast: '高速 (30)',
+      newLvl: '+ 新建关卡', imp: '导入 .json', back: '← 返回菜单', edTitle: '谱面编辑器 (4K: D F H J)',
+      playMap: '▶ 开始游玩', sens: '灵敏度:', autoMap: '⚡ 智能四频段自动制谱',
+      clear: '清空', preview: '⏯ 试听 [空格]', save: '保存', dl: '导出 .json',
+      resTitle: '结算成绩', again: '重试', menu: '返回菜单', play: '▶ 游玩', edit: '编辑',
+      keys: '按键:', pause: '暂停 / 退出:', prof: '个人资料:', rate: '倍速:', botOff: '自动托管: 关闭 [L]'
+    },
+    ko: {
+      flag: '🇰🇷 한국어', speed: '노트 속도:', slow: '느리게 (18)', mid: '보통 (24)', fast: '빠르게 (30)',
+      newLvl: '+ 새 레벨', imp: '.json 가져오기', back: '← 메뉴로', edTitle: '비트맵 에디터 (4K: D F H J)',
+      playMap: '▶ 맵 플레이', sens: '민감도:', autoMap: '⚡ 스마트 자동 채보 (4밴드)',
+      clear: '초기화', preview: '⏯ 미리듣기 [Space]', save: '저장', dl: '.json 다운로드',
+      resTitle: '플레이 결과', again: '다시 하기', menu: '메뉴', play: '▶ 플레이', edit: '편집',
+      keys: '키 설정:', pause: '일시정지 / 나가기:', prof: '프로필:', rate: '배속:', botOff: '오토 봇: 꺼짐 [L]'
+    },
+    ja: {
+      flag: '🇯🇵 日本語', speed: 'ノーツ速度:', slow: '低速 (18)', mid: '標準 (24)', fast: '高速 (30)',
+      newLvl: '+ 新規譜面', imp: '.json 読込', back: '← メニュー', edTitle: '譜面エディタ (4K: D F H J)',
+      playMap: '▶ プレイ', sens: '感度:', autoMap: '⚡ スマート自動配置 (4帯域)',
+      clear: 'クリア', preview: '⏯ 試聴 [Space]', save: '保存', dl: '.json 保存',
+      resTitle: 'リザルト', again: 'リトライ', menu: 'メニュー', play: '▶ プレイ', edit: '編集',
+      keys: 'キー:', pause: 'ポーズ / 終了:', prof: 'プロフィール:', rate: '倍速:', botOff: 'オートボット: OFF [L]'
+    },
+    de: {
+      flag: '🇩🇪 Deutsch', speed: 'Notentempo:', slow: 'Langsam (18)', mid: 'Mittel (24)', fast: 'Schnell (30)',
+      newLvl: '+ Neues Level', imp: '.json Import', back: '← Menü', edTitle: 'Beatmap-Editor (4K: D F H J)',
+      playMap: '▶ Karte spielen', sens: 'Empfindlichkeit:', autoMap: '⚡ Smartes Auto-Mapping',
+      clear: 'Leeren', preview: '⏯ Vorschau [Leertaste]', save: 'Speichern', dl: '.json Download',
+      resTitle: 'ERGEBNIS', again: 'Nochmal', menu: 'Menü', play: '▶ Spielen', edit: 'Bearb.',
+      keys: 'Tasten:', pause: 'Pause / Beenden:', prof: 'Profil:', rate: 'Tempo:', botOff: 'Autoplay-Bot: AUS [L]'
+    },
+    fr: {
+      flag: '🇫🇷 Français', speed: 'Vitesse:', slow: 'Lent (18)', mid: 'Moyen (24)', fast: 'Rapide (30)',
+      newLvl: '+ Nouveau niveau', imp: 'Importer .json', back: '← Menu', edTitle: 'Éditeur de carte (4K: D F H J)',
+      playMap: '▶ Jouer', sens: 'Sensibilité:', autoMap: '⚡ Auto-mapping intelligent',
+      clear: 'Effacer', preview: '⏯ Écouter [Espace]', save: 'Sauvegarder', dl: 'Télécharger .json',
+      resTitle: 'RÉSULTATS', again: 'Rejouer', menu: 'Menu', play: '▶ Jouer', edit: 'Éditer',
+      keys: 'Touches:', pause: 'Pause / Quitter:', prof: 'Profil:', rate: 'Vitesse:', botOff: 'Bot Autoplay: OFF [L]'
+    }
+  };
+  let curLang = localStorage.getItem('neon_mania_lang') || 'ru';
+  if (!LANGS[curLang]) curLang = 'ru';
+
+  const langBox = document.createElement('div');
+  langBox.style.cssText = 'position:fixed;bottom:18px;right:24px;z-index:1000;background:rgba(15,23,42,.94);border:1px solid #38bdf8;padding:6px 10px;border-radius:10px;font-family:sans-serif;font-size:13px;color:#fff;display:flex;gap:6px;align-items:center;box-shadow:0 4px 16px rgba(0,0,0,.6)';
+  const sel = document.createElement('select');
+  sel.style.cssText = 'background:#090d16;border:1px solid #334155;color:#fff;padding:4px 8px;border-radius:6px;font-size:13px;cursor:pointer';
+  Object.keys(LANGS).forEach(code => {
+    const opt = document.createElement('option');
+    opt.value = code; opt.textContent = LANGS[code].flag;
+    if (code === curLang) opt.selected = true;
+    sel.appendChild(opt);
+  });
+  langBox.innerHTML = '<span>🌐</span>';
+  langBox.appendChild(sel);
+  document.body.appendChild(langBox);
+
+  function applyLanguage(code) {
+    curLang = code;
+    localStorage.setItem('neon_mania_lang', code);
+    const t = LANGS[code];
+    if (!t) return;
+
+    // Главное меню
+    const mRow = document.querySelector('#menuScreen .row');
+    if (mRow) {
+      const sp = mRow.querySelector('span'); if (sp) sp.textContent = t.speed;
+      const btns = mRow.querySelectorAll('button');
+      if (btns.item(0)) btns.item(0).textContent = t.newLvl;
+      if (btns.item(1)) btns.item(1).textContent = t.imp;
+    }
+    const spdOpts = document.querySelectorAll('#speedSelect option');
+    if (spdOpts.item(0)) spdOpts.item(0).textContent = t.slow;
+    if (spdOpts.item(1)) spdOpts.item(1).textContent = t.mid;
+    if (spdOpts.item(2)) spdOpts.item(2).textContent = t.fast;
+
+    // Редактор
+    const edRows = document.querySelectorAll('#editorScreen .row');
+    if (edRows.item(0)) {
+      const b = edRows.item(0).querySelectorAll('button');
+      if (b.item(0)) b.item(0).textContent = t.back;
+      const ttl = edRows.item(0).querySelector('b'); if (ttl) ttl.textContent = t.edTitle;
+      if (b.item(1)) b.item(1).textContent = t.playMap;
+    }
+    if (edRows.item(2)) {
+      const lbl = edRows.item(2).querySelector('label');
+      if (lbl && lbl.firstChild) lbl.firstChild.textContent = t.sens + ' ';
+      const b = edRows.item(2).querySelectorAll('button');
+      if (b.item(0)) b.item(0).textContent = t.autoMap;
+      if (b.item(1)) b.item(1).textContent = t.clear;
+      if (b.item(2)) b.item(2).textContent = t.preview;
+      if (b.item(3)) b.item(3).textContent = t.save;
+      if (b.item(4)) b.item(4).textContent = t.dl;
+    }
+
+    // Экран результатов
+    const resH2 = document.querySelector('#resultScreen h2');
+    if (resH2) resH2.textContent = t.resTitle;
+    const resBtns = document.querySelectorAll('#resultScreen button');
+    if (resBtns.item(0)) resBtns.item(0).textContent = t.again;
+    if (resBtns.item(1)) resBtns.item(1).textContent = t.menu;
+
+    // Кнопки в списке уровней
+    document.querySelectorAll('.lvlItem').forEach(item => {
+      const b = item.querySelectorAll('button');
+      if (b.item(0)) b.item(0).textContent = t.play;
+      if (b.item(1)) b.item(1).textContent = t.edit;
+    });
+  }
+
+  sel.onchange = () => applyLanguage(sel.value);
+  setInterval(() => applyLanguage(curLang), 500);
+  applyLanguage(curLang);
+})();
+</script>
+<script>
+// === АУДИО-РЕАКТИВНЫЙ ГРАДИЕНТНЫЙ ФОН (ГРОМКОСТЬ + BPM + КПС) И СЛУЧАЙНАЯ МУЗЫКА ===
+(function() {
+  // 1. Полноэкранный фоновый холст позади дорожки osu!mania
+  const bgCv = document.createElement('canvas');
+  bgCv.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none';
+  document.body.prepend(bgCv);
+  const bgCtx = bgCv.getContext('2d');
+  let bW = bgCv.width = window.innerWidth, bH = bgCv.height = window.innerHeight;
+  window.addEventListener('resize', () => { bW = bgCv.width = window.innerWidth; bH = bgCv.height = window.innerHeight; });
+
+  // 2. Перехват Web Audio API для замера живой громкости (баса и общей энергии)
+  const analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 128;
+  const freqData = new Uint8Array(analyser.frequencyBinCount);
+  const origConnect = AudioNode.prototype.connect;
+  AudioNode.prototype.connect = function(dest, ...args) {
+    if (dest === audioCtx.destination && this !== analyser) {
+      try { origConnect.call(this, analyser); } catch (e) {}
+    }
+    return origConnect.call(this, dest, ...args);
+  };
+  origConnect.call(analyser, audioCtx.destination);
+
+  // 3. Кнопка выбора папки «Музыка» для случайного плейлиста в меню
+  const musicBtn = document.createElement('button');
+  musicBtn.style.cssText = 'position:fixed;top:62px;left:24px;z-index:999;background:rgba(15,23,42,.94);border:1px solid #a855f7;color:#e9d5ff;padding:7px 12px;border-radius:10px;font-family:sans-serif;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.6)';
+  musicBtn.textContent = '📂 Папка «Музыка» (Авто-DJ)';
+  document.body.appendChild(musicBtn);
+
+  const dirInput = document.createElement('input');
+  dirInput.type = 'file';
+  dirInput.webkitdirectory = true;
+  dirInput.multiple = true;
+  dirInput.accept = 'audio/*';
+  dirInput.style.display = 'none';
+  document.body.appendChild(dirInput);
+
+  let playlist = new Array();
+  let menuBgSrc = null;
+
+  async function playRandomMenuTrack() {
+    if (!playlist.length || (typeof gameActive !== 'undefined' && gameActive)) return;
+    if (menuBgSrc) { try { menuBgSrc.stop(); } catch (e) {} menuBgSrc = null; }
+    try {
+      if (audioCtx.state === 'suspended') await audioCtx.resume();
+      const file = playlist.at(Math.floor(Math.random() * playlist.length));
+      const buf = await audioCtx.decodeAudioData(await file.arrayBuffer());
+      if (typeof gameActive !== 'undefined' && gameActive) return;
+      menuBgSrc = audioCtx.createBufferSource();
+      menuBgSrc.buffer = buf;
+      menuBgSrc.connect(audioCtx.destination);
+      menuBgSrc.onended = playRandomMenuTrack;
+      menuBgSrc.start(0);
+      musicBtn.textContent = `🎵 Фон: ${file.name.slice(0, 22)}...`;
+    } catch (e) {}
+  }
+
+  musicBtn.onclick = () => dirInput.click();
+  dirInput.onchange = e => {
+    playlist = Array.from(e.target.files).filter(f => f.type.startsWith('audio/') || /\.(mp3|wav|ogg|flac|m4a)$/i.test(f.name));
+    if (playlist.length) playRandomMenuTrack();
+  };
+
+  // Останавливаем фоновый трек при запуске уровня и запускаем новый случайный при возврате в меню
+  const oldStartBg = window.startGame;
+  if (typeof oldStartBg === 'function') {
+    window.startGame = function(lvl) {
+      if (menuBgSrc) { try { menuBgSrc.stop(); } catch (e) {} menuBgSrc = null; }
+      oldStartBg(lvl);
+    };
+  }
+  const oldShowBg = window.showScreen;
+  if (typeof oldShowBg === 'function') {
+    window.showScreen = function(id) {
+      oldShowBg(id);
+      musicBtn.style.display = id === 'gameScreen' ? 'none' : 'block';
+      if (id === 'menuScreen' && playlist.length && !menuBgSrc) playRandomMenuTrack();
+    };
+  }
+
+  // 4. Анимация переливающегося градиента (Громкость + BPM + КПС)
+  let hueShift = 200;
+  function renderReactiveBg(nowMs) {
+    analyser.getByteFrequencyData(freqData);
+    let bassSum = 0;
+    for (let i = 0; i < 8; i++) bassSum += freqData.at(i);
+    const vol = bassSum / (8 * 255); // Нормализованная громкость баса (0..1)
+
+    const curBpm = (typeof currentLevel !== 'undefined' && currentLevel && currentLevel.bpm) ? currentLevel.bpm : 128;
+    const curKps = Number((document.getElementById('kpsCur') || {}).textContent) || 0;
+
+    // Пульс в такт BPM и сдвиг оттенка от КПС
+      const beatPulse = Math.pow(Math.sin((nowMs / 1000) * Math.PI * (curBpm / 120)), 2);
+    hueShift = (hueShift + 0.04 + curKps * 0.015 + vol * 0.25) % 360;
+
+    const power = Math.min(1, vol * 0.55 + beatPulse * 0.15 + curKps * 0.012);
+    const radius = Math.max(bW, bH) * (0.52 + power * 0.32);
+
+    const grd = bgCtx.createRadialGradient(bW / 2, bH / 2, 40, bW / 2, bH / 2, radius);
+    grd.addColorStop(0, `hsla(${hueShift}, 80%, ${13 + power * 20}%, 1)`);
+    grd.addColorStop(0.55, `hsla(${(hueShift + 45) % 360}, 70%, ${7 + power * 11}%, 1)`);
+    grd.addColorStop(1, '#04060c');
+
+    bgCtx.fillStyle = grd;
+    bgCtx.fillRect(0, 0, bW, bH);
+    requestAnimationFrame(renderReactiveBg);
+  }
+  requestAnimationFrame(renderReactiveBg);
+})();
+</script>
+<script>
+// === ВЫБОР ЦЕЛЕВЫХ ЗВЁЗД ПРИ АВТОРАЗМЕТКЕ (ЛИМИТ ДО 20.0 ★) ===
+(function() {
+  // 1. Поднимаем потолок расчёта звёздности до 20.00 ★
+  window.calcStars = function(notes) {
+    if (!notes || notes.length < 2) return 0;
+    const dur = Math.max(5, notes.at(notes.length - 1).time - notes.at(0).time);
+    const nps = notes.length / dur;
+    return Number(Math.min(20.0, nps * 1.12 + Math.log10(notes.length) * 0.42).toFixed(2));
+  };
+
+  // 2. Добавляем регулятор «Целевые звёзды (1–20 ★)» прямо в панель редактора
+  const edRows = document.querySelectorAll('#editorScreen .row');
+  const toolRow = edRows.item(2);
+  if (toolRow) {
+    const starWrap = document.createElement('label');
+    starWrap.style.cssText = 'display:inline-flex;align-items:center;gap:6px;background:#090d16;border:1px solid #facc15;padding:4px 9px;border-radius:7px;color:#fef08a;font-weight:700';
+    starWrap.innerHTML = 'Цель: <input type="number" id="targetStarsInput" min="1" max="20" step="0.5" value="5.0" style="width:58px;border:none;background:transparent;color:#facc15;font-weight:800"> ★';
+    toolRow.prepend(starWrap);
+  }
+
+  // 3. Умная авторазметка под выбранное количество звёзд (1★ — 20★)
+  window.runSmartAutoMap = async function() {
+    if (!currentAudioBuffer) { alert('Сначала выбери аудиофайл!'); return; }
+    const targetStars = Math.max(1, Math.min(20, Number((document.getElementById('targetStarsInput') || {}).value) || 5));
+    const bpm = Number(document.getElementById('lvlBpm').value) || 128;
+    const offsetSec = (Number(document.getElementById('lvlOffset').value) || 0) / 1000;
+
+    // Вычисляем нужную плотность нот/сек (NPS) под целевые звёзды
+    const dur = Math.max(10, currentAudioBuffer.duration);
+    const desiredNps = Math.max(1.2, (targetStars - 1.0) / 1.12);
+    const subDiv = targetStars >= 13 ? 8 : targetStars >= 8 ? 4 : 2; // 1/32, 1/16 или 1/8 сетка
+    const stepSec = (60 / bpm) / subDiv;
+    const sens = Math.max(1.02, 1.85 - targetStars * 0.045);
+    const minCd = Math.max(0.03, 0.18 - targetStars * 0.0075);
+
+    const bands = new Array(
+      { lane: 0, type: 'lowpass', freq: 150 },
+      { lane: 1, type: 'bandpass', freq: 380 },
+      { lane: 2, type: 'bandpass', freq: 1400 },
+      { lane: 3, type: 'highpass', freq: 3200 }
+    );
+
+    const rawNotes = new Array();
+    for (const b of bands) {
+      const offCtx = new OfflineAudioContext(1, currentAudioBuffer.length, currentAudioBuffer.sampleRate);
+      const src = offCtx.createBufferSource(); src.buffer = currentAudioBuffer;
+      const flt = offCtx.createBiquadFilter(); flt.type = b.type; flt.frequency.value = b.freq; flt.Q.value = 1.2;
+      src.connect(flt); flt.connect(offCtx.destination); src.start(0);
+      const ch = (await offCtx.startRendering()).getChannelData(0);
+      const win = Math.floor(currentAudioBuffer.sampleRate * 0.01);
+      const energies = new Array();
+      for (let i = 0; i < ch.length; i += win) {
+        let s = 0; for (let j = 0; j < win && i + j < ch.length; j++) s += ch.at(i + j) * ch.at(i + j);
+        energies.push(Math.sqrt(s / win));
+      }
+      let lastT = -1;
+      for (let i = 2; i < energies.length - 1; i++) {
+        let sum = 0, cnt = 0;
+        for (let k = Math.max(0, i - 35); k < i; k++) { sum += energies.at(k); cnt++; }
+        const avg = cnt ? sum / cnt : 0, cur = energies.at(i);
+        if (cur > energies.at(i - 1) && cur >= energies.at(i + 1) && cur > avg * sens && cur > 0.008) {
+          const snap = Math.max(0, Number((offsetSec + Math.round((i * 0.01 - offsetSec) / stepSec) * stepSec).toFixed(3)));
+          if (snap - lastT >= minCd) { rawNotes.push({ time: snap, lane: b.lane }); lastT = snap; }
+        }
+      }
+    }
+
+    rawNotes.sort((a, b) => a.time - b.time);
+    const maxChord = targetStars >= 14 ? 3 : 2;
+    editorNotes = new Array();
+    for (const n of rawNotes) {
+      const same = editorNotes.filter(x => Math.abs(x.time - n.time) < 0.018);
+      if (same.length < maxChord && !same.some(x => x.lane === n.lane)) editorNotes.push(n);
+    }
+
+    // Если выбраны экстремальные звёзды (10★–20★), донасыщаем активные участки трека стримами и джеками до нужного NPS
+    const targetCount = Math.round(desiredNps * dur);
+    if (editorNotes.length < targetCount && editorNotes.length > 4) {
+      const baseCopy = editorNotes.slice();
+      let safety = 0;
+      while (editorNotes.length < targetCount && safety < 25000) {
+        safety++;
+        const anchor = baseCopy.at(safety % baseCopy.length);
+        const shift = (Math.floor(safety / baseCopy.length) + 1) * stepSec;
+        const newT = Number((anchor.time + shift).toFixed(3));
+        if (newT >= dur - 1) continue;
+        const lane = (anchor.lane + safety) % 4;
+        const same = editorNotes.filter(x => Math.abs(x.time - newT) < 0.018);
+        if (same.length < maxChord && !same.some(x => x.lane === lane)) {
+          editorNotes.push({ time: newT, lane });
+        }
+      }
+      editorNotes.sort((a, b) => a.time - b.time);
+    }
+
+    drawEditor();
+    const actualStars = calcStars(editorNotes);
+    alert(`Готово! Цель: ${targetStars} ★ → Получилось: ${actualStars} ★ (${editorNotes.length} нот)`);
+  };
+})();
+</script>
+<script>
+// === ПЕРЕКЛЮЧАТЕЛЬ ЗВУКА ПРИ КЛИКЕ (HITSOUND) НА КЛАВИШУ [K] ===
+(function() {
+  let hitSoundOn = JSON.parse(localStorage.getItem('neon_mania_hitsound') || 'true');
+
+  // Виджет статуса звука клика внизу по центру слева
+  const hsBox = document.createElement('div');
+  hsBox.style.cssText = 'position:fixed;bottom:56px;left:24px;z-index:999;background:rgba(15,23,42,.92);border:1px solid #38bdf8;padding:6px 12px;border-radius:10px;font-family:sans-serif;font-size:12px;color:#fff;cursor:pointer';
+  document.body.appendChild(hsBox);
+
+  function updateHsHud() {
+    hsBox.style.borderColor = hitSoundOn ? '#4ade80' : '#475569';
+    hsBox.innerHTML = hitSoundOn
+      ? '🔊 Звук клика: <b style="color:#4ade80">ВКЛ [K]</b>'
+      : '🔇 Звук клика: <b style="color:#94a3b8">ВЫКЛ [K]</b>';
+  }
+  updateHsHud();
+
+  function toggleHitSound() {
+    hitSoundOn = !hitSoundOn;
+    localStorage.setItem('neon_mania_hitsound', JSON.stringify(hitSoundOn));
+    updateHsHud();
+  }
+  hsBox.onclick = toggleHitSound;
+
+  // Короткий чёткий щелчок (Hitsound в стиле osu!mania) через Web Audio API
+  function playClickSound() {
+    if (!hitSoundOn || typeof audioCtx === 'undefined') return;
+    try {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(920, audioCtx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(260, audioCtx.currentTime + 0.035);
+      gain.gain.setValueAtTime(0.16, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.035);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.04);
+    } catch (e) {}
+  }
+
+  const validKeys = new Array('KeyD', 'KeyF', 'KeyH', 'KeyJ');
+  window.addEventListener('keydown', e => {
+    if (e.repeat) return;
+    // Переключение звука по клавише K (или русской Л)
+    if (e.code === 'KeyK' || e.key.toLowerCase() === 'k' || e.key.toLowerCase() === 'л') {
+      toggleHitSound();
+      return;
+    }
+    // Звук при нажатии игровых клавиш D F H J
+    if (validKeys.includes(e.code) && typeof gameActive !== 'undefined' && gameActive) {
+      playClickSound();
+    }
+  }, true);
+})();
+</script>
+<script>
+// === ОБНОВЛЕНИЕ ДЛЯ GITHUB PAGES: ONLINE-УРОВНИ + ПАМЯТЬ МУЗЫКИ (IndexedDB) + ПАКЕТ С САУНДТРЕКОМ ===
+(function() {
+  // 1. Встроенная база IndexedDB для постоянного хранения MP3/WAV саундтреков
+  const DB_NAME = 'NeonStormAudioDB';
+  const STORE_NAME = 'tracks';
+  function openAudioDB() {
+    return new Promise((res, rej) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(STORE_NAME);
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+  }
+  async function saveTrackBlob(key, blob) {
+    try {
+      const db = await openAudioDB();
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(blob, key);
+    } catch (e) {}
+  }
+  async function loadTrackBlob(key) {
+    try {
+      const db = await openAudioDB();
+      return await new Promise(res => {
+        const req = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(key);
+        req.onsuccess = () => res(req.result || null);
+        req.onerror = () => res(null);
+      });
+    } catch (e) { return null; }
+  }
+
+  // Перехватываем выбор файла музыки в редакторе, чтобы сразу запомнить его навсегда
+  const audioInp = document.getElementById('audioFile');
+  if (audioInp) {
+    audioInp.addEventListener('change', async e => {
+      const f = e.target.files.item(0);
+      if (!f) return;
+      const title = (document.getElementById('lvlTitle') || {}).value || 'track';
+      await saveTrackBlob('track_' + title.trim(), f);
+      await saveTrackBlob('last_editor_track', f);
+    });
+  }
+
+  // Автоматическая подгрузка запомненной музыки при открытии или старте уровня
+  const origStartOnline = window.startGame;
+  window.startGame = async function(lvl) {
+    if (!currentAudioBuffer && lvl && lvl.title) {
+      const cleanName = lvl.title.replace(/\s*\[\d+\.\d+x\]$/, '').trim();
+      const blob = await loadTrackBlob('track_' + cleanName) || await loadTrackBlob('last_editor_track');
+      if (blob) {
+        try {
+          currentAudioBuffer = await audioCtx.decodeAudioData(await blob.arrayBuffer());
+        } catch (e) {}
+      }
+    }
+    origStartOnline(lvl);
+  };
+
+  // При сохранении уровня в редакторе привязываем музыку к названию уровня
+  const origSaveLvl = window.saveCurrentLevel;
+  if (typeof origSaveLvl === 'function') {
+    window.saveCurrentLevel = async function() {
+      const title = (document.getElementById('lvlTitle') || {}).value || 'My Mania Map';
+      const lastBlob = await loadTrackBlob('last_editor_track');
+      if (lastBlob) await saveTrackBlob('track_' + title.trim(), lastBlob);
+      origSaveLvl();
+    };
+  }
+
+  // 2. Упаковка уровня вместе с саундтреком при скачивании и импорт пакета с музыкой
+  window.downloadLevel = async function() {
+    const title = (document.getElementById('lvlTitle').value || 'Neon_Map').trim();
+    const bpm = Number(document.getElementById('lvlBpm').value) || 128;
+    const blob = await loadTrackBlob('track_' + title) || await loadTrackBlob('last_editor_track');
+
+    let audioBase64 = null;
+    let audioMime = 'audio/mpeg';
+    if (blob) {
+      audioMime = blob.type || 'audio/mpeg';
+      audioBase64 = await new Promise(res => {
+        const r = new FileReader();
+        r.onload = () => res(r.result);
+        r.readAsDataURL(blob);
+      });
+    }
+
+    const bundle = {
+      format: 'NeonStormMapBundle_v1',
+      title,
+      bpm,
+      notes: editorNotes,
+      soundtrack: audioBase64 ? { mime: audioMime, dataUrl: audioBase64 } : null
+    };
+
+    const outBlob = new Blob(new Array(JSON.stringify(bundle)), { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(outBlob);
+    a.download = `${title.replace(/\s+/g, '_')}_WITH_MUSIC.nsmap.json`;
+    a.click();
+  };
+
+  // Обновляем импортёр файлов, чтобы он принимал и обычные .json, и пакеты с музыкой .nsmap.json
+  const impInp = document.getElementById('importFile');
+  if (impInp) {
+    impInp.accept = '.json,.nsmap';
+    impInp.onchange = async e => {
+      const f = e.target.files.item(0);
+      if (!f) return;
+      try {
+        const data = JSON.parse(await f.text());
+        if (!data.title || !Array.isArray(data.notes)) { alert('Неверный файл уровня!'); return; }
+        if (data.soundtrack && data.soundtrack.dataUrl) {
+          const resp = await fetch(data.soundtrack.dataUrl);
+          const audioBlob = await resp.blob();
+          await saveTrackBlob('track_' + data.title.trim(), audioBlob);
+          currentAudioBuffer = await audioCtx.decodeAudioData(await audioBlob.arrayBuffer());
+        }
+        savedLevels.push({ title: data.title, bpm: data.bpm || 128, notes: data.notes });
+        localStorage.setItem('neon_mania_levels', JSON.stringify(savedLevels));
+        if (typeof renderMenu === 'function') renderMenu();
+        alert(`Уровень «${data.title}» импортирован${data.soundtrack ? ' вместе с саундтреком 🎵' : ''}!`);
+      } catch (err) { alert('Ошибка чтения пакета уровня.'); }
+    };
+  }
+  // 3. Облачная лента онлайн-уровней для GitHub Pages (JSONBlob API + локальный кэш)
+  const CLOUD_URL = 'https://jsonblob.com';
+  let onlineLevels = JSON.parse(localStorage.getItem('neon_mania_online_cache') || 'null') || new Array(
+    {
+      id: 'pub_1',
+      author: 'Limusine',
+      title: 'Nitro Fun - Cheat Codes [OFFICIAL]',
+      bpm: 128,
+      stars: 5.09,
+      likes: 12,
+      notes: (typeof savedLevels !== 'undefined' && savedLevels.at(0)) ? savedLevels.at(0).notes : new Array()
+    }
+  );
+
+  // Добавляем кнопку «🌐 Онлайн-уровни» в главное меню и «☁️ Опубликовать» в редактор
+  const menuRow = document.querySelector('#menuScreen .row');
+  if (menuRow) {
+    const onBtn = document.createElement('button');
+    onBtn.className = 'btn';
+    onBtn.style.cssText = 'border-color:#38bdf8;background:#0369a1;color:#fff';
+    onBtn.textContent = '🌐 Онлайн-уровни';
+    onBtn.onclick = openOnlineHub;
+    menuRow.appendChild(onBtn);
+  }
+
+  const edToolRow = document.querySelectorAll('#editorScreen .row').item(2);
+  if (edToolRow) {
+    const pubBtn = document.createElement('button');
+    pubBtn.className = 'btn';
+    pubBtn.style.cssText = 'border-color:#a855f7;background:#6b21a8;color:#fff';
+    pubBtn.textContent = '☁️ Опубликовать онлайн';
+    pubBtn.onclick = publishCurrentMapOnline;
+    edToolRow.appendChild(pubBtn);
+  }
+
+  // Модальное окно вкладки «Онлайн-уровни»
+  const hubModal = document.createElement('div');
+  hubModal.style.cssText = 'position:fixed;inset:0;background:rgba(4,7,15,.95);z-index:10000;display:none;align-items:center;justify-content:center;padding:20px;font-family:sans-serif;color:#fff';
+  hubModal.innerHTML = `<div style="background:#0f172a;border:1px solid #38bdf8;border-radius:16px;max-width:780px;width:100%;max-height:86vh;overflow-y:auto;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,.85)">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">
+      <div>
+        <h2 style="color:#38bdf8;font-size:20px">🌐 ОНЛАЙН-УРОВНИ СООБЩЕСТВА (GITHUB PAGES)</h2>
+        <p style="font-size:12px;color:#94a3b8;margin-top:2px">Скачивай карты других игроков или запускай их сразу в 1 клик</p>
+      </div>
+      <div style="display:flex;gap:8px">
+        <button id="refreshOnlineBtn" class="btn" style="border-color:#4ade80;color:#4ade80">🔄 Обновить</button>
+        <button id="closeOnlineBtn" class="btn" style="background:#dc2626;border:none">✕ Закрыть</button>
+      </div>
+    </div>
+    <div id="onlineListBox"></div>
+  </div>`;
+  document.body.appendChild(hubModal);
+
+  async function syncOnlineFromCloud() {
+    try {
+      const r = await fetch(CLOUD_URL);
+      if (r.ok) {
+        const data = await r.json();
+        if (Array.isArray(data.levels) && data.levels.length) {
+          onlineLevels = data.levels;
+          localStorage.setItem('neon_mania_online_cache', JSON.stringify(onlineLevels));
+        }
+      }
+    } catch (e) {}
+  }
+
+  async function publishCurrentMapOnline() {
+    if (!editorNotes || editorNotes.length < 5) {
+      alert('Сначала расставь хотя бы 5 нот на карте!');
+      return;
+    }
+    const title = (document.getElementById('lvlTitle').value || 'Untitled Map').trim();
+    const bpm = Number(document.getElementById('lvlBpm').value) || 128;
+    const author = localStorage.getItem('neon_mania_nick') || 'Limusine';
+    const stars = typeof calcStars === 'function' ? calcStars(editorNotes) : 5.0;
+
+    await syncOnlineFromCloud();
+    const newEntry = {
+      id: 'lvl_' + Date.now(),
+      author,
+      title,
+      bpm,
+      stars,
+      likes: 1,
+      notes: editorNotes
+    };
+    onlineLevels.unshift(newEntry);
+    localStorage.setItem('neon_mania_online_cache', JSON.stringify(onlineLevels));
+
+    try {
+      await fetch(CLOUD_URL, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ levels: onlineLevels.slice(0, 50) })
+      });
+    } catch (e) {}
+
+    alert(`Уровень «${title}» (${stars} ★) от ${author} опубликован во вкладке «🌐 Онлайн-уровни»!`);
+  }
+
+  function renderOnlineList() {
+    const box = document.getElementById('onlineListBox');
+    box.innerHTML = '';
+    onlineLevels.forEach((lvl, idx) => {
+      box.innerHTML += `<div style="display:flex;justify-content:space-between;align-items:center;background:#090d16;border:1px solid #1e293b;padding:12px 15px;border-radius:10px;margin-top:9px;gap:10px;flex-wrap:wrap">
+        <div>
+          <b style="font-size:15px;color:#f8fafc">${lvl.title}</b>
+          <div style="font-size:12px;color:#94a3b8;margin-top:3px">
+            Автор: <b style="color:#38bdf8">${lvl.author}</b> • <span style="color:#facc15;font-weight:700">${lvl.stars} ★</span> • ${lvl.bpm} BPM • ${lvl.notes.length} нот
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button class="btn" onclick="likeOnlineLvl(${idx})">❤️ ${lvl.likes || 1}</button>
+          <button class="btn" style="border-color:#4ade80;color:#4ade80" onclick="downloadToMyLevels(${idx})">⬇ В мои уровни</button>
+          <button class="btn" style="background:#0284c7;border:none" onclick="playOnlineNow(${idx})">▶ Играть</button>
+        </div>
+      </div>`;
+    });
+  }
+
+  window.likeOnlineLvl = function(idx) {
+    if (!onlineLevels.at(idx)) return;
+    onlineLevels.at(idx).likes = (onlineLevels.at(idx).likes || 1) + 1;
+    localStorage.setItem('neon_mania_online_cache', JSON.stringify(onlineLevels));
+    renderOnlineList();
+  };
+
+  window.downloadToMyLevels = function(idx) {
+    const lvl = onlineLevels.at(idx);
+    if (!lvl) return;
+    savedLevels.push({ title: lvl.title, bpm: lvl.bpm, notes: lvl.notes });
+    localStorage.setItem('neon_mania_levels', JSON.stringify(savedLevels));
+    if (typeof renderMenu === 'function') renderMenu();
+    alert(`Уровень «${lvl.title}» добавлен в твой список уровней!`);
+  };
+
+  window.playOnlineNow = function(idx) {
+    const lvl = onlineLevels.at(idx);
+    if (!lvl) return;
+    hubModal.style.display = 'none';
+    startGame({ title: lvl.title, bpm: lvl.bpm, notes: lvl.notes });
+  };
+
+  async function openOnlineHub() {
+    hubModal.style.display = 'flex';
+    renderOnlineList();
+    await syncOnlineFromCloud();
+    renderOnlineList();
+  }
+
+  document.getElementById('closeOnlineBtn').onclick = () => { hubModal.style.display = 'none'; };
+  document.getElementById('refreshOnlineBtn').onclick = openOnlineHub;
+})();
+</script>
+</body>
+</html>
