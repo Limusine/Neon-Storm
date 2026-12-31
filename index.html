@@ -2075,5 +2075,185 @@
   }, 120);
 })();
 </script>
+ <script>
+// === ШКАЛА ДЛИНЫ УРОВНЯ И ТОЧНЫЙ ПРОЦЕНТ ПРОХОЖДЕНИЯ (0.0% — 100.0%) ===
+(function() {
+  // Создаём полоску прогресса в самом верху экрана и плашку с процентом
+  const barWrap = document.createElement('div');
+  barWrap.id = 'levelProgressWrap';
+  barWrap.style.cssText = 'position:fixed;top:0;left:0;right:0;height:5px;background:rgba(15,23,42,0.85);z-index:60;display:none;pointer-events:none';
+
+  const barFill = document.createElement('div');
+  barFill.id = 'levelProgressFill';
+  barFill.style.cssText = 'height:100%;width:0%;background:linear-gradient(90deg,#38bdf8,#a855f7,#facc15);box-shadow:0 0 12px rgba(56,189,248,0.85);transition:width 0.08s linear';
+  barWrap.appendChild(barFill);
+  document.body.appendChild(barWrap);
+
+  const pctBadge = document.createElement('div');
+  pctBadge.id = 'levelProgressBadge';
+  pctBadge.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);background:rgba(9,13,22,0.82);border:1px solid rgba(56,189,248,0.45);border-radius:999px;padding:3px 13px;font-family:"Segoe UI",sans-serif;font-size:12px;font-weight:700;color:#e0f2fe;z-index:55;display:none;pointer-events:none;font-variant-numeric:tabular-nums;box-shadow:0 4px 14px rgba(0,0,0,0.6)';
+  pctBadge.textContent = '0.0% • 00:00 / 00:00';
+  document.body.appendChild(pctBadge);
+
+  function fmtTime(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  }
+
+  setInterval(() => {
+    const gs = document.getElementById('gameScreen');
+    const isPlaying = gs && getComputedStyle(gs).display !== 'none';
+    if (!isPlaying || typeof currentLevel === 'undefined' || !currentLevel) {
+      barWrap.style.display = 'none';
+      pctBadge.style.display = 'none';
+      return;
+    }
+
+    barWrap.style.display = 'block';
+    pctBadge.style.display = 'block';
+
+    // Определяем текущую позицию и общую длительность уровня (в секундах)
+    const notesList = Array.isArray(currentLevel.notes) ? currentLevel.notes : new Array();
+    const lastNoteTime = notesList.length ? Math.max(...notesList.map(n => Number(n.time || n.t || 0))) : 60;
+    const rate = (typeof speedRate !== 'undefined' && speedRate) ? speedRate : 1;
+    const bufDur = (typeof currentAudioBuffer !== 'undefined' && currentAudioBuffer && currentAudioBuffer.duration)
+      ? (currentAudioBuffer.duration / rate)
+      : 0;
+    const totalSec = Math.max(1, lastNoteTime + 1.5, bufDur);
+
+    let elapsedSec = 0;
+    if (typeof gameStartTime !== 'undefined' && gameStartTime > 0) {
+      elapsedSec = (performance.now() - gameStartTime) / 1000;
+    } else if (typeof startTime !== 'undefined' && startTime > 0) {
+      elapsedSec = (performance.now() - startTime) / 1000;
+    }
+
+    const ratio = Math.min(1, Math.max(0, elapsedSec / totalSec));
+    const pct = (ratio * 100).toFixed(1);
+
+    barFill.style.width = `${pct}%`;
+    pctBadge.textContent = `${pct}% • ${fmtTime(elapsedSec)} / ${fmtTime(totalSec)}`;
+
+    // На последних 10% подсвечиваем золотым цветом финишной прямой
+    if (ratio >= 0.9) {
+      pctBadge.style.borderColor = '#facc15';
+      pctBadge.style.color = '#fef08a';
+    } else {
+      pctBadge.style.borderColor = 'rgba(56,189,248,0.45)';
+      pctBadge.style.color = '#e0f2fe';
+    }
+  }, 80);
+})();
+</script>
+<script>
+// === ШКАЛА ТОЧНОСТИ НАЖАТИЙ (OSU!MANIA HIT ERROR BAR) ВНИЗУ ЭКРАНА ===
+(function() {
+  const errWrap = document.createElement('div');
+  errWrap.id = 'osuHitErrorBarWrap';
+  errWrap.style.cssText = 'position:fixed;bottom:14px;left:50%;transform:translateX(-50%);width:280px;height:28px;z-index:55;display:none;pointer-events:none;user-select:none;font-family:"Segoe UI",sans-serif';
+
+  // Подпись среднего отклонения в мс (например: -4.2 ms)
+  const avgLabel = document.createElement('div');
+  avgLabel.style.cssText = 'text-align:center;font-size:11px;font-weight:700;color:#e0f2fe;text-shadow:0 1px 3px #000;margin-bottom:2px;font-variant-numeric:tabular-nums';
+  avgLabel.textContent = '0.0 ms';
+  errWrap.appendChild(avgLabel);
+
+  // Сама цветная полоса: оранжевые края -> зелёные зоны -> голубой центр
+  const barTrack = document.createElement('div');
+  barTrack.style.cssText = 'position:relative;width:100%;height:7px;border-radius:3px;background:linear-gradient(90deg,#eab308 0%,#eab308 16%,#22c55e 16%,#22c55e 34%,#38bdf8 34%,#38bdf8 66%,#22c55e 66%,#22c55e 84%,#eab308 84%,#eab308 100%);box-shadow:0 0 10px rgba(0,0,0,0.85)';
+
+  // Белая центральная линия (0 ms)
+  const centerTick = document.createElement('div');
+  centerTick.style.cssText = 'position:absolute;left:50%;top:-4px;bottom:-4px;width:2px;background:#ffffff;transform:translateX(-50%);box-shadow:0 0 6px #ffffff';
+  barTrack.appendChild(centerTick);
+
+  // Плавающий индикатор среднего отклонения (как белая каретка на скриншоте)
+  const avgCaret = document.createElement('div');
+  avgCaret.style.cssText = 'position:absolute;left:50%;top:-5px;width:12px;height:17px;background:rgba(255,255,255,0.92);border-radius:2px;transform:translateX(-50%);box-shadow:0 0 10px #38bdf8;transition:left 0.12s ease-out';
+  barTrack.appendChild(avgCaret);
+
+  errWrap.appendChild(barTrack);
+  document.body.appendChild(errWrap);
+
+  const MAX_WINDOW_MS = 145;
+  let recentOffsets = new Array();
+
+  function spawnErrorTick(offsetMs) {
+    const clamped = Math.max(-MAX_WINDOW_MS, Math.min(MAX_WINDOW_MS, offsetMs));
+    const pct = 50 + (clamped / MAX_WINDOW_MS) * 50;
+
+    recentOffsets.push(clamped);
+    if (recentOffsets.length > 25) recentOffsets.shift();
+    const avg = recentOffsets.reduce((a, b) => a + b, 0) / recentOffsets.length;
+    const avgPct = 50 + (avg / MAX_WINDOW_MS) * 50;
+    avgCaret.style.left = `${avgPct.toFixed(1)}%`;
+    avgLabel.textContent = `${avg >= 0 ? '+' : ''}${avg.toFixed(1)} ms`;
+
+    // Рисуем тонкую вспыхивающую рисочку каждого удара
+    const tick = document.createElement('div');
+    const absMs = Math.abs(clamped);
+    const tickCol = absMs <= 48 ? '#7dd3fc' : absMs <= 96 ? '#86efac' : '#fde047';
+    tick.style.cssText = `position:absolute;left:${pct.toFixed(1)}%;top:-4px;bottom:-4px;width:2px;background:${tickCol};transform:translateX(-50%);opacity:0.95;transition:opacity 0.9s linear`;
+    barTrack.appendChild(tick);
+
+    requestAnimationFrame(() => { tick.style.opacity = '0'; });
+    setTimeout(() => { if (tick.parentNode) tick.parentNode.removeChild(tick); }, 950);
+  }
+
+  // Отслеживаем нажатия D, F, H, J во время игры и вычисляем точное отклонение до ближайшей ноты в мс
+  const KEY_LANES = { KeyD: 0, KeyF: 1, KeyH: 2, KeyJ: 3 };
+  window.addEventListener('keydown', e => {
+    if (e.repeat) return;
+    const lane = KEY_LANES[e.code];
+    if (lane === undefined) return;
+
+    const gs = document.getElementById('gameScreen');
+    const isPlaying = gs && getComputedStyle(gs).display !== 'none';
+    if (!isPlaying || typeof currentLevel === 'undefined' || !currentLevel) return;
+
+    let elapsedSec = 0;
+    if (typeof gameStartTime !== 'undefined' && gameStartTime > 0) {
+      elapsedSec = (performance.now() - gameStartTime) / 1000;
+    } else if (typeof startTime !== 'undefined' && startTime > 0) {
+      elapsedSec = (performance.now() - startTime) / 1000;
+    }
+
+    const notesList = Array.isArray(currentLevel.notes) ? currentLevel.notes : new Array();
+    let bestDiffMs = null;
+    for (let i = 0; i < notesList.length; i++) {
+      const n = notesList.at(i);
+      const nLane = n.lane !== undefined ? n.lane : (n.col !== undefined ? n.col : 0);
+      if (nLane !== lane) continue;
+      const nTime = Number(n.time !== undefined ? n.time : (n.t || 0));
+      const diffMs = (elapsedSec - nTime) * 1000;
+      if (Math.abs(diffMs) <= MAX_WINDOW_MS) {
+        if (bestDiffMs === null || Math.abs(diffMs) < Math.abs(bestDiffMs)) {
+          bestDiffMs = diffMs;
+        }
+      }
+    }
+
+    if (bestDiffMs !== null) {
+      spawnErrorTick(bestDiffMs);
+    }
+  }, true);
+
+  // Показываем шкалу только во время активной игры и сбрасываем при новом старте
+  let wasPlaying = false;
+  setInterval(() => {
+    const gs = document.getElementById('gameScreen');
+    const isPlaying = gs && getComputedStyle(gs).display !== 'none';
+    errWrap.style.display = isPlaying ? 'block' : 'none';
+    if (isPlaying && !wasPlaying) {
+      recentOffsets = new Array();
+      avgCaret.style.left = '50%';
+      avgLabel.textContent = '0.0 ms';
+    }
+    wasPlaying = isPlaying;
+  }, 100);
+})();
+</script>
 </body>
 </html>
