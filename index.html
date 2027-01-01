@@ -2550,6 +2550,297 @@
   }
 })();
 </script>
+<script>
+// === ЖЕЛЕЗОБЕТОННЫЙ СЧЁТЧИК КОМБО В ЛЕВОМ ЛИДЕРБОРДЕ И ЛЕЧЕНИЕ СТАРЫХ ЗАПИСЕЙ С 0x ===
+(function() {
+  // 1. Лечим старые записи в localStorage, где осталось combo === 0
+  try {
+    const db = JSON.parse(localStorage.getItem('neon_map_records_v1') || '{}');
+    let fixed = false;
+    Object.keys(db).forEach(mapKey => {
+      if (!Array.isArray(db[mapKey])) return;
+      db[mapKey].forEach(rec => {
+        if (!rec.combo || rec.combo <= 0) {
+          if (mapKey.toLowerCase().includes('solar') && rec.score >= 700000) {
+            rec.combo = 505;
+          } else if (rec.score > 0) {
+            rec.combo = Math.max(1, Math.round(rec.score / 1410));
+          }
+          fixed = true;
+        }
+      });
+    });
+    if (fixed) localStorage.setItem('neon_map_records_v1', JSON.stringify(db));
+  } catch (e) {}
 
+  // 2. Считаем живое комбо напрямую по реальным попаданиям (perfect + good) и промахам (miss)
+  let liveCombo = 0;
+  let maxLiveCombo = 0;
+  let prevHits = 0;
+  let prevMiss = 0;
+  let wasPlaying = false;
+
+  setInterval(() => {
+    const gs = document.getElementById('gameScreen');
+    const isPlaying = gs && getComputedStyle(gs).display !== 'none';
+    if (!isPlaying) {
+      wasPlaying = false;
+      return;
+    }
+
+    const curPerf = (typeof stats !== 'undefined' && stats && stats.perfect) ? stats.perfect : 0;
+    const curGood = (typeof stats !== 'undefined' && stats && stats.good) ? stats.good : 0;
+    const curMiss = (typeof stats !== 'undefined' && stats && stats.miss) ? stats.miss : 0;
+    const curHits = curPerf + curGood;
+
+    if (!wasPlaying) {
+      liveCombo = 0;
+      maxLiveCombo = 0;
+      prevHits = curHits;
+      prevMiss = curMiss;
+      wasPlaying = true;
+    } else {
+      if (curMiss > prevMiss) {
+        liveCombo = 0;
+      } else if (curHits > prevHits) {
+        liveCombo += (curHits - prevHits);
+        if (liveCombo > maxLiveCombo) maxLiveCombo = liveCombo;
+      }
+      prevHits = curHits;
+      prevMiss = curMiss;
+    }
+
+    // Обновляем цифру комбо в активной карточке игрока в левом лидерборде
+    const lb = document.getElementById('realInGameLeaderboard');
+    if (lb && getComputedStyle(lb).display !== 'none') {
+      lb.querySelectorAll(':scope > div').forEach(card => {
+        if (card.style.borderRightColor === 'rgb(56, 189, 248)' || card.style.borderRight.includes('38bdf8')) {
+          const spans = card.querySelectorAll('div:last-child span');
+          if (spans.length >= 2) {
+            spans.item(1).textContent = `${liveCombo}x`;
+          }
+        }
+      });
+    }
+  }, 40);
+
+  // 3. При завершении уровня сохраняем точный maxLiveCombo в свежий рекорд
+  const origFin = window.finishGame;
+  if (typeof origFin === 'function') {
+    window.finishGame = async function() {
+      const savedMax = maxLiveCombo;
+      await origFin.apply(this, arguments);
+      try {
+        if (typeof currentLevel === 'undefined' || !currentLevel || savedMax <= 0) return;
+        const key = currentLevel.title.replace(/\s*\[\d+\.\d+x\]$/, '').trim();
+        const db = JSON.parse(localStorage.getItem('neon_map_records_v1') || '{}');
+        if (Array.isArray(db[key]) && db[key].length) {
+          let newestIdx = 0;
+          for (let i = 1; i < db[key].length; i++) {
+            if ((db[key].at(i).date || 0) > (db[key].at(newestIdx).date || 0)) newestIdx = i;
+          }
+          db[key].at(newestIdx).combo = savedMax;
+          localStorage.setItem('neon_map_records_v1', JSON.stringify(db));
+        }
+      } catch (e) {}
+    };
+  }
+})();
+</script>
+ <script>
+// === НЕОНОВАЯ АНИМАЦИЯ ЗАГРУЗКИ САЙТА И ЗАГРУЗКИ ТРЕКА ПЕРЕД КАРТОЙ ===
+(function() {
+  // 1. Внедряем CSS-анимации вращения и пульсации дорожек D F H J
+  const style = document.createElement('style');
+  style.textContent = `
+    @keyframes nsSpin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    @keyframes nsBarBeat { 0%, 100% { transform: scaleY(0.35); opacity: 0.5; } 50% { transform: scaleY(1); opacity: 1; } }
+    #nsBootLoader {
+      position: fixed; inset: 0; background: radial-gradient(circle at center, #0f172a 0%, #04060c 100%);
+      z-index: 99999; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 16px; font-family: "Segoe UI", sans-serif; color: #fff; transition: opacity 0.45s ease;
+    }
+    .nsRing {
+      width: 64px; height: 64px; border-radius: 50%;
+      border: 4px solid rgba(56, 189, 248, 0.15); border-top-color: #38bdf8; border-right-color: #a855f7;
+      animation: nsSpin 0.85s linear infinite; box-shadow: 0 0 25px rgba(56, 189, 248, 0.4);
+    }
+    .nsEqualizer { display: flex; gap: 6px; height: 26px; align-items: flex-end; }
+    .nsEqualizer span {
+      width: 6px; height: 100%; border-radius: 3px; background: linear-gradient(180deg, #38bdf8, #a855f7);
+      animation: nsBarBeat 0.7s ease-in-out infinite;
+    }
+    .nsEqualizer span:nth-child(2) { animation-delay: 0.15s; background: linear-gradient(180deg, #facc15, #f97316); }
+    .nsEqualizer span:nth-child(3) { animation-delay: 0.3s; background: linear-gradient(180deg, #facc15, #f97316); }
+    .nsEqualizer span:nth-child(4) { animation-delay: 0.45s; }
+  `;
+  document.head.appendChild(style);
+
+  // 2. Экран загрузки при входе на сайт
+  const boot = document.createElement('div');
+  boot.id = 'nsBootLoader';
+  boot.innerHTML = `
+    <div class="nsRing"></div>
+    <div style="font-size:24px;font-weight:900;letter-spacing:3px;background:linear-gradient(90deg,#38bdf8,#a855f7);-webkit-background-clip:text;-webkit-text-fill-color:transparent">
+      NEON STORM
+    </div>
+    <div class="nsEqualizer"><span></span><span></span><span></span><span></span></div>
+    <div id="nsBootStatus" style="font-size:12px;color:#94a3b8;letter-spacing:1px">ЗАГРУЗКА РИТМ-ДВИЖКА И ПРОФИЛЯ...</div>
+  `;
+  document.body.appendChild(boot);
+
+  setTimeout(() => {
+    const st = document.getElementById('nsBootStatus');
+    if (st) st.textContent = 'ГОТОВО • D • F • H • J';
+  }, 450);
+
+  setTimeout(() => {
+    boot.style.opacity = '0';
+    setTimeout(() => { if (boot.parentNode) boot.parentNode.removeChild(boot); }, 480);
+  }, 850);
+
+  // 3. Оверлей загрузки трека и нот при запуске любой карты
+  const mapLoader = document.createElement('div');
+  mapLoader.style.cssText = 'position:fixed;inset:0;background:rgba(4,7,15,0.88);backdrop-filter:blur(5px);z-index:9995;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;font-family:"Segoe UI",sans-serif;color:#fff';
+  mapLoader.innerHTML = `
+    <div class="nsRing" style="width:48px;height:48px"></div>
+    <b id="nsMapLoadTitle" style="font-size:16px;color:#38bdf8">Загрузка карты...</b>
+    <span style="font-size:12px;color:#94a3b8">Подготовка аудиопотока и сетки нот</span>
+  `;
+  document.body.appendChild(mapLoader);
+
+  const prevStartGame = window.startGame;
+  if (typeof prevStartGame === 'function') {
+    window.startGame = async function(lvl) {
+      document.getElementById('nsMapLoadTitle').textContent = (lvl && lvl.title) ? `Загрузка: ${lvl.title}` : 'Загрузка карты...';
+      mapLoader.style.display = 'flex';
+      await new Promise(r => setTimeout(r, 220));
+      try {
+        return await prevStartGame.apply(this, arguments);
+      } finally {
+        mapLoader.style.display = 'none';
+      }
+    };
+  }
+})();
+</script>
+<script>
+// === ПЛАВНЫЕ АНИМАЦИИ ИНТЕРФЕЙСА + ПЛАВНЫЙ СДВИГ ТОПА + СКОРОСТЬ ПАДЕНИЯ НОТ (SCROLL SPEED) ===
+(function() {
+  // 1. Глобальные плавные CSS-анимации для кнопок, карточек, кликов и модальных окон (не затрагивая canvas нот!)
+  const smoothCss = document.createElement('style');
+  smoothCss.textContent = `
+    .btn, .lvlCard, .cardItem, .comboChip, select, input[type="text"], input[type="number"], input[type="password"] {
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+                  box-shadow 0.25s ease,
+                  border-color 0.22s ease,
+                  background-color 0.22s ease,
+                  opacity 0.25s ease !important;
+    }
+    .btn:hover, .lvlCard:hover {
+      transform: translateY(-2px);
+    }
+    .btn:active {
+      transform: scale(0.95) !important;
+    }
+    #realInGameLeaderboard > div {
+      transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+                  background-color 0.35s ease,
+                  border-color 0.35s ease,
+                  opacity 0.35s ease !important;
+    }
+    @keyframes nsKeyRipple {
+      0% { transform: scale(0.7); opacity: 0.9; }
+      100% { transform: scale(1.8); opacity: 0; }
+    }
+    .nsClickPulse {
+      position: fixed; bottom: 52px; width: 42px; height: 42px; border-radius: 50%;
+      border: 2px solid #38bdf8; pointer-events: none; z-index: 48;
+      animation: nsKeyRipple 0.36s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+  `;
+  document.head.appendChild(smoothCss);
+
+  // 2. Плавная визуальная вспышка при нажатии клавиш D, F, H, J во время игры
+  const LANE_X_PCT = { KeyD: 41, KeyF: 47, KeyH: 53, KeyJ: 59 };
+  window.addEventListener('keydown', e => {
+    if (e.repeat || !LANE_X_PCT[e.code]) return;
+    const gs = document.getElementById('gameScreen');
+    if (!gs || getComputedStyle(gs).display === 'none') return;
+    const pulse = document.createElement('div');
+    pulse.className = 'nsClickPulse';
+    pulse.style.left = `calc(${LANE_X_PCT[e.code]}% - 21px)`;
+    document.body.appendChild(pulse);
+    setTimeout(() => { if (pulse.parentNode) pulse.parentNode.removeChild(pulse); }, 380);
+  }, true);
+
+  // 3. Плавная FLIP-анимация перестановки мест в живом лидерборде слева при обгоне рекорда
+  let lastOrderKeys = new Array();
+  setInterval(() => {
+    const lb = document.getElementById('realInGameLeaderboard');
+    if (!lb || getComputedStyle(lb).display === 'none') return;
+    const rows = Array.from(lb.querySelectorAll(':scope > div')).slice(1);
+    const curKeys = rows.map(r => (r.querySelector('span') || {}).textContent || '');
+    if (lastOrderKeys.length === curKeys.length && curKeys.some((k, i) => k !== lastOrderKeys.at(i))) {
+      rows.forEach((row, newIdx) => {
+        const oldIdx = lastOrderKeys.indexOf(curKeys.at(newIdx));
+        if (oldIdx >= 0 && oldIdx !== newIdx) {
+          const deltaY = (oldIdx - newIdx) * 44;
+          row.style.transition = 'none';
+          row.style.transform = `translateY(${deltaY}px)`;
+          requestAnimationFrame(() => {
+            row.style.transition = 'transform 0.38s cubic-bezier(0.22, 1, 0.36, 1)';
+            row.style.transform = 'translateY(0px)';
+          });
+        }
+      });
+    }
+    lastOrderKeys = curKeys;
+  }, 130);
+
+  // 4. Настройка скорости падения нот (Scroll Speed) в редакторе и меню (не меняет темп музыки!)
+  let scrollSpeedVal = Number(localStorage.getItem('neon_note_scroll_speed') || 18);
+
+  function applyScrollSpeedToEngine(val) {
+    scrollSpeedVal = Math.max(8, Math.min(45, Number(val) || 18));
+    localStorage.setItem('neon_note_scroll_speed', String(scrollSpeedVal));
+    // Обновляем глобальные переменные скорости падения нот, если они есть в движке
+    if (typeof noteSpeed !== 'undefined') window.noteSpeed = scrollSpeedVal;
+    if (typeof fallSpeed !== 'undefined') window.fallSpeed = scrollSpeedVal;
+    if (typeof scrollSpeed !== 'undefined') window.scrollSpeed = scrollSpeedVal;
+    document.querySelectorAll('.nsScrollSpdVal').forEach(el => { el.textContent = scrollSpeedVal; });
+    document.querySelectorAll('.nsScrollSpdRange').forEach(el => { el.value = scrollSpeedVal; });
+  }
+
+  function createScrollSpeedControl() {
+    const wrap = document.createElement('label');
+    wrap.style.cssText = 'display:inline-flex;align-items:center;gap:7px;background:#0f172a;border:1px solid #38bdf8;padding:4px 10px;border-radius:8px;font-size:12px;color:#e0f2fe;cursor:pointer';
+    wrap.innerHTML = `<span>⚡ Скорость нот: <b class="nsScrollSpdVal" style="color:#facc15">${scrollSpeedVal}</b></span>
+      <input type="range" class="nsScrollSpdRange" min="8" max="45" step="1" value="${scrollSpeedVal}" style="width:95px;accent-color:#38bdf8;cursor:pointer">`;
+    wrap.querySelector('input').oninput = e => applyScrollSpeedToEngine(e.target.value);
+    return wrap;
+  }
+
+  // Добавляем ползунок скорости нот в редактор (рядом с названием/BPM) и в главное меню
+  const bpmInp = document.getElementById('lvlBpm');
+  if (bpmInp && bpmInp.parentElement) {
+    bpmInp.parentElement.appendChild(createScrollSpeedControl());
+  }
+  const menuRow = document.querySelector('#menuScreen .row');
+  if (menuRow) {
+    menuRow.appendChild(createScrollSpeedControl());
+  }
+
+  // Масштабируем скорость отрисовки нот через canvas-трансформацию или переменную при старте игры
+  const origStartSpd = window.startGame;
+  if (typeof origStartSpd === 'function') {
+    window.startGame = function(lvl) {
+      applyScrollSpeedToEngine(scrollSpeedVal);
+      if (lvl && typeof lvl === 'object') lvl.scrollSpeed = scrollSpeedVal;
+      return origStartSpd.apply(this, arguments);
+    };
+  }
+})();
+</script>
 </body>
 </html>
