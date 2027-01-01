@@ -908,6 +908,261 @@
   }
   function logoutAccount() { currentUser = null; localStorage.removeItem('ns_v3_user'); updateHomeAccBtn(); openAuthModal(); }
 </script>
+  <script>
+// === ФОНОВОЕ ВИДЕО ДЛЯ УРОВНЕЙ (ЗАГРУЗКА В РЕДАКТОРЕ + ПАМЯТЬ В INDEXEDDB + СИНХРОН С ПАУЗОЙ) ===
+(function() {
+  let pendingVideoBlob = null;
+
+  // 1. Добавляем кнопку «🎬 Фоновое видео» и ползунок затемнения фона в панель студии редактора
+  const studioBar = document.querySelectorAll('#scrStudio .row').item(2);
+  if (studioBar) {
+    const vidLabel = document.createElement('label');
+    vidLabel.className = 'btn';
+    vidLabel.style.cssText = 'border-color:#f472b6;background:#500724;color:#fbcfe8';
+    vidLabel.innerHTML = '🎬 Фоновое видео<input type="file" accept="video/*" style="display:none" id="edVideoFileInp">';
+    studioBar.insertBefore(vidLabel, studioBar.children.item(1));
+
+    const dimWrap = document.createElement('label');
+    dimWrap.style.cssText = 'font-size:12px;color:#cbd5e1;display:inline-flex;align-items:center;gap:5px';
+    dimWrap.innerHTML = 'Затемнение видео: <input type="range" id="edVideoDim" min="20" max="90" value="60" style="width:75px">';
+    studioBar.insertBefore(dimWrap, studioBar.children.item(2));
+
+    document.getElementById('edVideoFileInp').onchange = async e => {
+      const f = e.target.files.item(0);
+      if (!f) return;
+      pendingVideoBlob = f;
+      const title = (document.getElementById('edTitle').value || 'Track').trim();
+      if (typeof saveBlobDB === 'function') await saveBlobDB('video_' + title, f);
+      alert(`Видеофайл «${f.name}» прикреплён к фону уровня «${title}»! 🎬`);
+    };
+  }
+
+  // При сохранении уровня в редакторе закрепляем видео и уровень затемнения за этим названием
+  const prevSaveStudio = window.saveStudioLevel;
+  if (typeof prevSaveStudio === 'function') {
+    window.saveStudioLevel = async function() {
+      const title = (document.getElementById('edTitle').value || 'Track').trim();
+      const dimVal = Number((document.getElementById('edVideoDim') || {}).value || 60);
+      localStorage.setItem('ns_vdim_' + title, String(dimVal));
+      if (pendingVideoBlob && typeof saveBlobDB === 'function') {
+        await saveBlobDB('video_' + title, pendingVideoBlob);
+      }
+      return await prevSaveStudio.apply(this, arguments);
+    };
+  }
+
+  // 2. Создаём видеоплеер под игровым холстом внутри #scrGame
+  const scrGame = document.getElementById('scrGame');
+  const gameCv = document.getElementById('gameCanvas');
+  const bgVideo = document.createElement('video');
+  bgVideo.id = 'levelBgVideoPlayer';
+  bgVideo.muted = true;
+  bgVideo.loop = true;
+  bgVideo.playsInline = true;
+  bgVideo.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover;z-index:31;display:none;pointer-events:none';
+
+  const bgDimLayer = document.createElement('div');
+  bgDimLayer.id = 'levelBgVideoDimmer';
+  bgDimLayer.style.cssText = 'position:fixed;inset:0;background:rgba(5,8,17,0.6);z-index:32;display:none;pointer-events:none';
+
+  if (scrGame && gameCv) {
+    gameCv.style.position = 'relative';
+    gameCv.style.zIndex = '35';
+    scrGame.insertBefore(bgVideo, gameCv);
+    scrGame.insertBefore(bgDimLayer, gameCv);
+  }
+
+  let currentVideoUrl = null;
+
+  // 3. Подгружаем и запускаем фоновое видео при старте уровня
+  const prevStartGameplay = window.startGameplay;
+  if (typeof prevStartGameplay === 'function') {
+    window.startGameplay = async function(lvl) {
+      const res = await prevStartGameplay.apply(this, arguments);
+      if (currentVideoUrl) { URL.revokeObjectURL(currentVideoUrl); currentVideoUrl = null; }
+      bgVideo.pause();
+      bgVideo.style.display = 'none';
+      bgDimLayer.style.display = 'none';
+
+      const title = (lvl && lvl.title) ? lvl.title.trim() : '';
+      let vBlob = pendingVideoBlob;
+      if (!vBlob && title && typeof getBlobDB === 'function') {
+        vBlob = await getBlobDB('video_' + title);
+      }
+
+      if (vBlob) {
+        currentVideoUrl = URL.createObjectURL(vBlob);
+        bgVideo.src = currentVideoUrl;
+        bgVideo.currentTime = 0;
+        const dimPct = Number(localStorage.getItem('ns_vdim_' + title) || (document.getElementById('edVideoDim') || {}).value || 60);
+        bgDimLayer.style.background = `rgba(5, 8, 17, ${(dimPct / 100).toFixed(2)})`;
+        bgVideo.style.display = 'block';
+        bgDimLayer.style.display = 'block';
+        bgVideo.play().catch(() => {});
+      }
+      return res;
+    };
+  }
+
+  // 4. Синхронизируем видео с паузой (ESC) и выходом в меню
+  setInterval(() => {
+    const inGame = scrGame && scrGame.style.display !== 'none';
+    if (!inGame) {
+      if (!bgVideo.paused) bgVideo.pause();
+      bgVideo.style.display = 'none';
+      bgDimLayer.style.display = 'none';
+      return;
+    }
+    const pModal = document.getElementById('pauseModal');
+    const rModal = document.getElementById('resultModal');
+    const isPausedOrDone = (pModal && pModal.style.display !== 'none') || (rModal && rModal.style.display !== 'none');
+    if (bgVideo.src && bgVideo.style.display !== 'none') {
+      if (isPausedOrDone && !bgVideo.paused) bgVideo.pause();
+      else if (!isPausedOrDone && bgVideo.paused) bgVideo.play().catch(() => {});
+    }
+  }, 100);
+})();
+</script>
+<script>
+// === ФОНОВОЕ ВИДЕО ПО ССЫЛКЕ (YOUTUBE / MP4) + АУДИО-ОФФСЕТ В МИЛЛИСЕКУНДАХ (MS) ===
+(function() {
+  let globalOffsetMs = Number(localStorage.getItem('ns_global_audio_offset') || 0);
+
+  // 1. Добавляем поле «🔗 Ссылка на видео» и «⏱️ Оффсет (ms)» в студию редактора
+  const studioBar = document.querySelectorAll('#scrStudio .row').item(2);
+  if (studioBar) {
+    const urlInp = document.createElement('input');
+    urlInp.type = 'text';
+    urlInp.id = 'edVideoUrlInp';
+    urlInp.placeholder = '🔗 Ссылка на видео (YouTube / .mp4)...';
+    urlInp.style.cssText = 'width:210px;border-color:#f472b6';
+    studioBar.appendChild(urlInp);
+
+    const offWrap = document.createElement('label');
+    offWrap.style.cssText = 'font-size:12px;color:#cbd5e1;display:inline-flex;align-items:center;gap:5px;background:#090d16;border:1px solid #334155;padding:5px 8px;border-radius:8px';
+    offWrap.innerHTML = `<span>⏱️ Оффсет (ms):</span><input type="number" id="edAudioOffsetInp" value="0" step="5" min="-1000" max="1000" style="width:65px;padding:3px 6px">`;
+    studioBar.appendChild(offWrap);
+  }
+
+  // 2. Добавляем глобальный ползунок «⏱️ Глобальный оффсет музыки (ms)» в окно ⚙️ Настройки
+  const setCard = document.querySelector('#settingsModal .modalCard');
+  if (setCard) {
+    const offCard = document.createElement('div');
+    offCard.className = 'lvlRow';
+    offCard.style.cssText = 'flex-direction:column;align-items:stretch';
+    offCard.innerHTML = `
+      <b>⏱️ Глобальный аудио-оффсет (синхронизация с битом / наушниками)</b>
+      <label style="font-size:12px;display:flex;align-items:center;gap:10px">
+        <span>Сдвиг: <b id="lblGlobalOffset" style="color:#38bdf8">${globalOffsetMs} ms</b></span>
+        <input type="range" id="cfgGlobalOffset" min="-300" max="300" step="5" value="${globalOffsetMs}" style="flex:1">
+        <button class="btn" style="padding:3px 8px;font-size:11px" onclick="document.getElementById('cfgGlobalOffset').value=0;document.getElementById('cfgGlobalOffset').dispatchEvent(new Event('input'))">Сброс</button>
+      </label>
+    `;
+    setCard.appendChild(offCard);
+
+    document.getElementById('cfgGlobalOffset').oninput = e => {
+      globalOffsetMs = Number(e.target.value) || 0;
+      localStorage.setItem('ns_global_audio_offset', String(globalOffsetMs));
+      document.getElementById('lblGlobalOffset').textContent = `${globalOffsetMs >= 0 ? '+' : ''}${globalOffsetMs} ms`;
+    };
+  }
+
+  // Подставляем сохранённые ссылку на видео и оффсет при открытии уровня в студии
+  const origOpenStudio = window.openStudio;
+  if (typeof origOpenStudio === 'function') {
+    window.openStudio = function(idx) {
+      origOpenStudio.apply(this, arguments);
+      const l = (idx >= 0 && typeof savedLevels !== 'undefined') ? savedLevels.at(idx) : null;
+      const uInp = document.getElementById('edVideoUrlInp');
+      const oInp = document.getElementById('edAudioOffsetInp');
+      if (uInp) uInp.value = (l && l.videoUrl) ? l.videoUrl : '';
+      if (oInp) oInp.value = (l && l.offsetMs !== undefined) ? l.offsetMs : 0;
+    };
+  }
+
+  // Сохраняем ссылку на видео и оффсет карты при сохранении или публикации онлайн
+  const origSaveStudio = window.saveStudioLevel;
+  if (typeof origSaveStudio === 'function') {
+    window.saveStudioLevel = async function() {
+      await origSaveStudio.apply(this, arguments);
+      const title = (document.getElementById('edTitle').value || 'Track').trim();
+      const vUrl = (document.getElementById('edVideoUrlInp') || {}).value?.trim() || '';
+      const offMs = Number((document.getElementById('edAudioOffsetInp') || {}).value || 0);
+      const target = savedLevels.find(x => x.title === title);
+      if (target) {
+        target.videoUrl = vUrl;
+        target.offsetMs = offMs;
+        localStorage.setItem('ns_v3_levels', JSON.stringify(savedLevels));
+      }
+    };
+  }
+
+  // 3. Создаём фоновый YouTube-плеер для ссылок с YouTube (поверх фона, под игровыми дорожками)
+  const scrGame = document.getElementById('scrGame');
+  const gameCv = document.getElementById('gameCanvas');
+  const ytFrame = document.createElement('iframe');
+  ytFrame.id = 'levelBgYoutubeFrame';
+  ytFrame.allow = 'autoplay; encrypted-media';
+  ytFrame.style.cssText = 'position:fixed;inset:-60px;width:calc(100vw + 120px);height:calc(100vh + 120px);border:none;z-index:30;display:none;pointer-events:none';
+  if (scrGame && gameCv) scrGame.insertBefore(ytFrame, gameCv);
+
+  function extractYoutubeId(url) {
+    if (!url) return null;
+    const m = url.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+    return m ? m.at(1) : null;
+  }
+
+  // 4. Применяем видео по ссылке и точный аудио-оффсет при старте любого уровня
+  const origStart = window.startGameplay;
+  if (typeof origStart === 'function') {
+    window.startGameplay = async function(lvl) {
+      ytFrame.style.display = 'none';
+      ytFrame.src = '';
+
+      // Клонируем уровень со сдвигом времени нот на (оффсет карты + глобальный оффсет игрока)
+      const mapOff = Number(lvl.offsetMs || 0);
+      const totalOffSec = (mapOff + globalOffsetMs) / 1000;
+      const shiftedLvl = Object.assign({}, lvl, {
+        notes: (lvl.notes || new Array()).map(n => ({
+          time: Math.max(0.1, Number(n.time) + totalOffSec),
+          lane: Number(n.lane)
+        }))
+      });
+
+      const res = await origStart.call(this, shiftedLvl);
+
+      const vUrl = (lvl.videoUrl || '').trim();
+      const bgVid = document.getElementById('levelBgVideoPlayer');
+      const bgDim = document.getElementById('levelBgVideoDimmer');
+
+      if (vUrl) {
+        const ytId = extractYoutubeId(vUrl);
+        if (ytId) {
+          if (bgVid) { bgVid.pause(); bgVid.style.display = 'none'; }
+          ytFrame.src = `https://youtube.com{ytId}?autoplay=1&mute=1&controls=0&loop=1&playlist=${ytId}&modestbranding=1&rel=0`;
+          ytFrame.style.display = 'block';
+          if (bgDim) bgDim.style.display = 'block';
+        } else if (bgVid) {
+          bgVid.src = vUrl;
+          bgVid.currentTime = 0;
+          bgVid.style.display = 'block';
+          if (bgDim) bgDim.style.display = 'block';
+          bgVid.play().catch(() => {});
+        }
+      }
+      return res;
+    };
+  }
+
+  // Очищаем YouTube iframe при выходе в меню
+  setInterval(() => {
+    if (scrGame && scrGame.style.display === 'none' && ytFrame.style.display !== 'none') {
+      ytFrame.style.display = 'none';
+      ytFrame.src = '';
+    }
+  }, 200);
+})();
+</script>
 </body>
 </html>
 
