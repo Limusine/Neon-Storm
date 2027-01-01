@@ -1541,6 +1541,301 @@ window.updateLiveLeftLeaderboard = function() {
   </div>`).join('');
 };
 </script>
+  <script>
+// === ПРИНУДИТЕЛЬНАЯ ФИКСАЦИЯ ИТОГОВЫХ РЕКОРДОВ В ЛЕВОМ СПИСКЕ (БЕЗ ПЛАВНОГО НАБОРА) ===
+(function() {
+  const lb = document.getElementById('liveLeftLb');
+  if (!lb) return;
+
+  const lockRecords = () => {
+    const titleKey = (typeof activeLvl !== 'undefined' && activeLvl) ? activeLvl.title : '';
+    const runs = (typeof mapRecords !== 'undefined' && Array.isArray(mapRecords[titleKey])) ? mapRecords[titleKey] : new Array();
+    if (!runs.length) return;
+
+    const myNick = (typeof currentUser !== 'undefined' && currentUser) ? currentUser.nick : 'Limusine';
+    const byNick = new Map();
+    runs.forEach(r => { if (!byNick.has(r.nick) || r.score > byNick.get(r.nick).score) byNick.set(r.nick, r); });
+
+    const cards = lb.querySelectorAll('.lbLiveCard');
+    cards.forEach(card => {
+      // Пропускаем активную карточку самого игрока (у неё голубая рамка справа #38bdf8)
+      const isMe = card.style.borderRightColor === 'rgb(56, 189, 248)' || (card.style.borderRight || '').includes('38bdf8');
+      if (isMe) return;
+
+      const labelEl = card.querySelector('div:first-child span:first-child');
+      const bottomSpans = card.querySelectorAll('div:last-child span');
+      if (!labelEl || bottomSpans.length < 2) return;
+
+      const rawLabel = labelEl.textContent.replace(' (Рекорд)', '').trim();
+      let rec = byNick.get(rawLabel);
+
+      // Если включён режим «Мои рекорды» (PB #1, PB #2...)
+      if (!rec && rawLabel.startsWith('PB #')) {
+        const pbIdx = parseInt(rawLabel.replace('PB #', ''), 10) - 1;
+        const myRuns = runs.filter(r => r.nick === myNick);
+        rec = myRuns.at(pbIdx);
+      }
+
+      if (rec) {
+        const fixedScore = Number(rec.score || 0).toLocaleString('ru-RU');
+        const fixedCombo = `${rec.combo || 0}x`;
+        if (bottomSpans.item(0).textContent !== fixedScore) bottomSpans.item(0).textContent = fixedScore;
+        if (bottomSpans.item(1).textContent !== fixedCombo) bottomSpans.item(1).textContent = fixedCombo;
+      }
+    });
+  };
+
+  const obs = new MutationObserver(lockRecords);
+  obs.observe(lb, { childList: true, subtree: true });
+})();
+</script>
+<script>
+// === МУЛЬТИПЛЕЕР (ЛОББИ КОМНАТ + ПРАВАЯ ПАНЕЛЬ ИГРОКОВ С ЖИВЫМ МИНИ-ПОЛЕМ 4K) ===
+(function() {
+  const MP_BLOB_API = 'https://jsonblob.com';
+  let mpRoomId = null;
+  let mpIsHost = false;
+  let mpActive = false;
+  let mpSelectedMap = null;
+  let mpPollTimer = null;
+  let mpHeldKeys = new Array(0, 0, 0, 0);
+
+  // 1. Добавляем кнопку «👥 Мультиплеер» на главный экран сразу ПОСЛЕ кнопки «▶ Играть»
+  const homeScreen = document.getElementById('scrHome');
+  if (homeScreen) {
+    const playBtn = Array.from(homeScreen.querySelectorAll('button')).find(b => b.textContent.includes('Играть'));
+    if (playBtn && playBtn.parentElement) {
+      const mpBtn = document.createElement('button');
+      mpBtn.id = 'nsOpenMpBtn';
+      mpBtn.className = 'paintMainBtn';
+      mpBtn.style.borderColor = '#4ade80';
+      mpBtn.innerHTML = '👥 Мультиплеер';
+      mpBtn.onclick = openMpLobbyModal;
+      playBtn.insertAdjacentElement('afterend', mpBtn);
+    }
+  }
+
+  // Отслеживаем зажатые клавиши D F H J, чтобы транслировать соперникам живое нажатие дорожек
+  const MP_KEYS = { KeyD: 0, KeyF: 1, KeyH: 2, KeyJ: 3 };
+  window.addEventListener('keydown', e => { if (MP_KEYS[e.code] !== undefined) mpHeldKeys[MP_KEYS[e.code]] = 1; }, true);
+  window.addEventListener('keyup', e => { if (MP_KEYS[e.code] !== undefined) mpHeldKeys[MP_KEYS[e.code]] = 0; }, true);
+
+  // 2. Модальное окно Лобби Мультиплеера
+  const mpModal = document.createElement('div');
+  mpModal.id = 'mpLobbyModal';
+  mpModal.className = 'modal';
+  mpModal.innerHTML = `
+    <div class="modalCard" style="max-width:560px;border-color:#4ade80">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="color:#4ade80;font-size:21px">👥 МУЛЬТИПЛЕЕР • КОМНАТА</h2>
+        <button class="btn red" onclick="closeMpLobby()">✕</button>
+      </div>
+
+      <div id="mpJoinArea" style="display:flex;flex-direction:column;gap:12px">
+        <button class="btn green" style="padding:12px;font-size:15px" onclick="createMpRoom()">✨ Создать новую комнату</button>
+        <div class="row">
+          <input type="text" id="mpCodeInp" placeholder="Вставь ID комнаты друга..." style="flex:1">
+          <button class="btn blue" onclick="joinMpRoom()">🔑 Войти в комнату</button>
+        </div>
+      </div>
+
+      <div id="mpRoomArea" style="display:none;flex-direction:column;gap:12px">
+        <div class="lvlRow" style="border-color:#4ade80">
+          <div>
+            <div style="font-size:12px;color:#94a3b8">Код комнаты (отправь другу):</div>
+            <b id="mpRoomCodeDisplay" style="font-size:16px;color:#facc15;user-select:all">---</b>
+          </div>
+          <button class="btn" onclick="navigator.clipboard.writeText(document.getElementById('mpRoomCodeDisplay').textContent);alert('Код комнаты скопирован!')">📋 Копировать</button>
+        </div>
+
+        <div id="mpHostControls" class="row" style="display:none">
+          <select id="mpMapSelect" style="flex:1"></select>
+          <button class="btn green" style="padding:10px 18px" onclick="hostStartMpMatch()">🚀 Старт матча для всех</button>
+        </div>
+
+        <div style="background:#090d16;border:1px solid #1e293b;border-radius:10px;padding:12px">
+          <b style="font-size:13px;color:#38bdf8">Игроки в лобби:</b>
+          <div id="mpLobbyPlayersList" style="margin-top:8px;display:flex;flex-direction:column;gap:6px"></div>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(mpModal);
+
+  // 3. Правая панель во время игры (счёт, комбо, % и мини-поле каждого соперника)
+  const mpRightPanel = document.createElement('div');
+  mpRightPanel.id = 'mpRightPanel';
+  mpRightPanel.style.cssText = 'position:fixed;right:16px;top:118px;width:245px;z-index:48;display:none;flex-direction:column;gap:8px;pointer-events:none';
+  document.body.appendChild(mpRightPanel);
+
+  function openMpLobbyModal() {
+    document.getElementById('mpJoinArea').style.display = mpRoomId ? 'none' : 'flex';
+    document.getElementById('mpRoomArea').style.display = mpRoomId ? 'flex' : 'none';
+    mpModal.style.display = 'flex';
+  }
+
+  window.closeMpLobby = function() {
+    mpModal.style.display = 'none';
+  };
+  function getMyMpNick() {
+    return (typeof currentUser !== 'undefined' && currentUser && currentUser.nick) ? currentUser.nick : 'Limusine';
+  }
+
+  window.createMpRoom = async function() {
+    const nick = getMyMpNick();
+    const lvls = (typeof savedLevels !== 'undefined' && Array.isArray(savedLevels)) ? savedLevels : new Array();
+    mpSelectedMap = lvls.at(0) || { title: 'Solar Wind', bpm: 145, color: '#f59e0b', scrollSpeed: 19, notes: new Array() };
+
+    const initData = {
+      status: 'lobby',
+      map: mpSelectedMap,
+      players: {
+        [nick]: { score: 0, combo: 0, acc: 100, keys: new Array(0, 0, 0, 0), updated: Date.now() }
+      }
+    };
+
+    try {
+      const res = await fetch(MP_BLOB_API, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(initData)
+      });
+      const loc = res.headers.get('Location') || '';
+      mpRoomId = loc.split('/').pop();
+      mpIsHost = true;
+      mpActive = true;
+      enterLobbyView();
+    } catch (e) {
+      alert('Не удалось создать комнату — проверьте интернет-соединение.');
+    }
+  };
+
+  window.joinMpRoom = async function() {
+    const code = (document.getElementById('mpCodeInp').value || '').trim();
+    if (!code) { alert('Введите ID комнаты!'); return; }
+    mpRoomId = code;
+    mpIsHost = false;
+    mpActive = true;
+    enterLobbyView();
+  };
+
+  function enterLobbyView() {
+    document.getElementById('mpJoinArea').style.display = 'none';
+    document.getElementById('mpRoomArea').style.display = 'flex';
+    document.getElementById('mpRoomCodeDisplay').textContent = mpRoomId;
+
+    const hostBox = document.getElementById('mpHostControls');
+    hostBox.style.display = mpIsHost ? 'flex' : 'none';
+    if (mpIsHost) {
+      const sel = document.getElementById('mpMapSelect');
+      const lvls = (typeof savedLevels !== 'undefined' && Array.isArray(savedLevels)) ? savedLevels : new Array();
+      sel.innerHTML = lvls.map((l, i) => `<option value="${i}">${l.title} (${l.bpm} BPM)</option>`).join('');
+      sel.onchange = () => { mpSelectedMap = lvls.at(Number(sel.value)); };
+    }
+
+    if (mpPollTimer) clearInterval(mpPollTimer);
+    mpPollTimer = setInterval(syncMultiplayerTick, 550);
+    syncMultiplayerTick();
+  }
+
+  window.hostStartMpMatch = async function() {
+    if (!mpRoomId || !mpIsHost) return;
+    try {
+      const r = await fetch(`${MP_BLOB_API}/${mpRoomId}`);
+      if (!r.ok) return;
+      const room = await r.json();
+      room.status = 'playing';
+      room.map = mpSelectedMap;
+      await fetch(`${MP_BLOB_API}/${mpRoomId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(room)
+      });
+      mpModal.style.display = 'none';
+      if (typeof startGameplay === 'function') startGameplay(room.map);
+    } catch (e) {}
+  };
+
+  async function syncMultiplayerTick() {
+    if (!mpActive || !mpRoomId) return;
+    const myNick = getMyMpNick();
+    const scrG = document.getElementById('scrGame');
+    const inGame = scrG && scrG.style.display !== 'none';
+
+    try {
+      const r = await fetch(`${MP_BLOB_API}/${mpRoomId}`);
+      if (!r.ok) return;
+      const room = await r.json();
+      if (!room.players) room.players = {};
+
+      // Обновляем свои живые показатели (очки, комбо, точность %, зажатые клавиши)
+      const curScore = (typeof st !== 'undefined' && st) ? st.score : 0;
+      const curCombo = (typeof st !== 'undefined' && st) ? st.combo : 0;
+      const curAcc = parseFloat((document.getElementById('hudAcc') || {}).textContent || '100') || 100;
+
+      room.players[myNick] = {
+        score: curScore,
+        combo: curCombo,
+        acc: curAcc,
+        keys: mpHeldKeys,
+        updated: Date.now()
+      };
+
+      await fetch(`${MP_BLOB_API}/${mpRoomId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(room)
+      });
+
+      // Обновляем список в лобби
+      const lobbyList = document.getElementById('mpLobbyPlayersList');
+      if (lobbyList) {
+        lobbyList.innerHTML = Object.keys(room.players).map(n => `
+          <div style="display:flex;justify-content:space-between;background:#0f172a;padding:6px 10px;border-radius:6px;font-size:13px">
+            <b>👤 ${n}</b><span style="color:#4ade80">Готов</span>
+          </div>
+        `).join('');
+      }
+
+      // Если хост нажал Старт — запускаем трек у всех игроков комнаты!
+      if (!mpIsHost && room.status === 'playing' && !inGame && room.map) {
+        mpModal.style.display = 'none';
+        if (typeof startGameplay === 'function') startGameplay(room.map);
+      }
+
+      // Рисуем правую панель во время матча (очки, комбо, % и живое мини-поле 4K соперников)
+      if (inGame) {
+        mpRightPanel.style.display = 'flex';
+        const sorted = Object.entries(room.players).sort((a, b) => (b.at(1).score || 0) - (a.at(1).score || 0));
+        mpRightPanel.innerHTML = sorted.map(([nick, p], idx) => {
+          const isMe = nick === myNick;
+          const k = Array.isArray(p.keys) ? p.keys : new Array(0, 0, 0, 0);
+          return `
+            <div style="background:rgba(9,13,22,0.88);border:1px solid ${isMe ? '#38bdf8' : '#4ade80'};border-radius:9px;padding:7px 10px;box-shadow:0 4px 14px rgba(0,0,0,0.6)">
+              <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:800;color:${isMe ? '#38bdf8' : '#4ade80'}">
+                <span>#${idx + 1} ${nick}</span>
+                <span>${Number(p.acc || 100).toFixed(2)}%</span>
+              </div>
+              <div style="display:flex;justify-content:space-between;font-size:12px;color:#e2e8f0;margin-top:2px;font-variant-numeric:tabular-nums">
+                <span>${Number(p.score || 0).toLocaleString('ru-RU')}</span>
+                <b style="color:#facc15">${p.combo || 0}x</b>
+              </div>
+              <!-- Живое мини-поле 4K (D F H J) игрока -->
+              <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:3px;margin-top:5px;height:14px;background:#050811;padding:2px;border-radius:4px">
+                <div style="border-radius:2px;background:${k.at(0) ? '#38bdf8' : '#1e293b'};transition:background 0.08s"></div>
+                <div style="border-radius:2px;background:${k.at(1) ? '#facc15' : '#1e293b'};transition:background 0.08s"></div>
+                <div style="border-radius:2px;background:${k.at(2) ? '#facc15' : '#1e293b'};transition:background 0.08s"></div>
+                <div style="border-radius:2px;background:${k.at(3) ? '#38bdf8' : '#1e293b'};transition:background 0.08s"></div>
+              </div>
+            </div>
+          `;
+        }).join('');
+      } else {
+        mpRightPanel.style.display = 'none';
+      }
+    } catch (e) {}
+  }
+})();
+</script>
 </body>
 </html>
-
