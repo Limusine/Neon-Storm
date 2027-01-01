@@ -1367,6 +1367,148 @@
   }, 450);
 })();
 </script>
+  <script>
+// === ПЛАВНЫЙ НЕОНОВЫЙ ЭФФЕКТ ОТ КЛИКОВ (КЛАВИШИ D F H J В ИГРЕ + ПЛАВНАЯ РЯБЬ КНОПОК) ===
+(function() {
+  // 1. Плавный CSS-эффект расходящейся волны при клике мышью по любой кнопке или карточке
+  const style = document.createElement('style');
+  style.textContent = `
+    @keyframes nsSmoothMouseRipple {
+      0% { transform: translate(-50%, -50%) scale(0.15); opacity: 0.75; }
+      100% { transform: translate(-50%, -50%) scale(2.4); opacity: 0; }
+    }
+    .nsMouseWave {
+      position: fixed; width: 44px; height: 44px; border-radius: 50%;
+      background: radial-gradient(circle, rgba(56,189,248,0.55) 0%, rgba(168,85,247,0) 72%);
+      border: 1.5px solid rgba(56,189,248,0.7);
+      pointer-events: none; z-index: 99998;
+      animation: nsSmoothMouseRipple 0.52s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+  `;
+  document.head.appendChild(style);
+
+  document.addEventListener('pointerdown', e => {
+    const wave = document.createElement('div');
+    wave.className = 'nsMouseWave';
+    wave.style.left = e.clientX + 'px';
+    wave.style.top = e.clientY + 'px';
+    document.body.appendChild(wave);
+    setTimeout(() => wave.remove(), 540);
+  }, true);
+
+  // 2. Плавный световой шлейф и расходящиеся кольца на дорожках D, F, H, J прямо поверх игрового поля
+  const fxCanvas = document.createElement('canvas');
+  fxCanvas.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:38;display:none';
+  document.body.appendChild(fxCanvas);
+  const fxCtx = fxCanvas.getContext('2d');
+
+  const KEY_TO_LANE = { KeyD: 0, KeyF: 1, KeyH: 2, KeyJ: 3 };
+  let heldLanes = new Array(false, false, false, false);
+  let laneGlow = new Array(0, 0, 0, 0);
+  let hitRings = new Array();
+
+  window.addEventListener('keydown', e => {
+    const lane = KEY_TO_LANE[e.code];
+    if (lane === undefined || e.repeat) return;
+    const scrG = document.getElementById('scrGame');
+    if (!scrG || scrG.style.display === 'none') return;
+
+    heldLanes[lane] = true;
+    laneGlow[lane] = 1.0;
+
+    const col = (typeof activeLvl !== 'undefined' && activeLvl && activeLvl.color) ? activeLvl.color : '#38bdf8';
+    hitRings.push({ lane, progress: 0, color: col });
+  }, true);
+
+  window.addEventListener('keyup', e => {
+    const lane = KEY_TO_LANE[e.code];
+    if (lane !== undefined) heldLanes[lane] = false;
+  }, true);
+
+  let lastFxTime = performance.now();
+  function renderSmoothClickFx(now) {
+    const dt = Math.min(0.05, (now - lastFxTime) / 1000);
+    lastFxTime = now;
+
+    const scrG = document.getElementById('scrGame');
+    const inGame = scrG && scrG.style.display !== 'none';
+    if (!inGame) {
+      fxCanvas.style.display = 'none';
+      requestAnimationFrame(renderSmoothClickFx);
+      return;
+    }
+
+    fxCanvas.style.display = 'block';
+    if (fxCanvas.width !== window.innerWidth || fxCanvas.height !== window.innerHeight) {
+      fxCanvas.width = window.innerWidth;
+      fxCanvas.height = window.innerHeight;
+    }
+
+    const W = fxCanvas.width, H = fxCanvas.height;
+    fxCtx.clearRect(0, 0, W, H);
+
+    const laneW = 84, fieldW = laneW * 4, startX = (W - fieldW) / 2;
+    const hitY = H - 95;
+    const baseCol = (typeof activeLvl !== 'undefined' && activeLvl && activeLvl.color) ? activeLvl.color : '#38bdf8';
+
+    // Плавный неоновый луч при удержании и отпускании клавиши
+    for (let l = 0; l < 4; l++) {
+      if (heldLanes.at(l)) {
+        laneGlow[l] = Math.min(1, laneGlow.at(l) + dt * 14);
+      } else {
+        laneGlow[l] = Math.max(0, laneGlow.at(l) - dt * 5.2); // Мягкое плавное затухание за ~0.2 сек
+      }
+
+      const gVal = laneGlow.at(l);
+      if (gVal > 0.005) {
+        const lx = startX + l * laneW;
+        const beamH = 190 * (0.65 + 0.35 * gVal);
+        const grad = fxCtx.createLinearGradient(0, hitY + 12, 0, hitY - beamH);
+        const alphaHex = Math.round(gVal * 115).toString(16).padStart(2, '0');
+        grad.addColorStop(0, `${baseCol}${alphaHex}`);
+        grad.addColorStop(1, `${baseCol}00`);
+
+        fxCtx.fillStyle = grad;
+        fxCtx.fillRect(lx + 2, hitY - beamH, laneW - 4, beamH + 12);
+
+        // Мягкое свечение самой кнопки внизу
+        fxCtx.save();
+        fxCtx.shadowColor = baseCol;
+        fxCtx.shadowBlur = 18 * gVal;
+        fxCtx.strokeStyle = `rgba(255, 255, 255, ${(gVal * 0.85).toFixed(2)})`;
+        fxCtx.lineWidth = 2;
+        fxCtx.strokeRect(lx + 4, hitY - 12, laneW - 8, 24);
+        fxCtx.restore();
+      }
+    }
+
+    // Плавные расходящиеся волны при каждом клике по дорожке
+    for (let i = hitRings.length - 1; i >= 0; i--) {
+      const r = hitRings.at(i);
+      r.progress += dt * 3.1; // Плавное расширение за ~0.32 сек
+      if (r.progress >= 1) {
+        hitRings.splice(i, 1);
+        continue;
+      }
+      const ease = 1 - Math.pow(1 - r.progress, 3); // cubic-bezier ease-out
+      const alpha = (1 - r.progress) * 0.8;
+      const cx = startX + r.lane * laneW + laneW / 2;
+      const radius = 14 + ease * 46;
+
+      fxCtx.save();
+      fxCtx.beginPath();
+      fxCtx.arc(cx, hitY, radius, 0, Math.PI * 2);
+      fxCtx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`;
+      fxCtx.lineWidth = 2.5 * (1 - r.progress);
+      fxCtx.stroke();
+      fxCtx.restore();
+    }
+
+    requestAnimationFrame(renderSmoothClickFx);
+  }
+  requestAnimationFrame(renderSmoothClickFx);
+})();
+</script>
 </body>
 </html>
 
