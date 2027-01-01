@@ -2439,5 +2439,117 @@
   }
 })();
 </script>
+ <script>
+// === ЦЕЛЕВОЙ ЦВЕТ УРОВНЯ (ВЫБОР В РЕДАКТОРЕ + ПОДСВЕТКА КАРТОЧКИ И АРЕНЫ В ИГРЕ) ===
+(function() {
+  const COLOR_MAP_KEY = 'neon_level_custom_colors_v1';
+  let levelColors = JSON.parse(localStorage.getItem(COLOR_MAP_KEY) || '{}');
+
+  function saveColors() {
+    localStorage.setItem(COLOR_MAP_KEY, JSON.stringify(levelColors));
+  }
+
+  function cleanTitle(t) {
+    return (t || '').replace(/\s*\[\d+\.\d+x\]$/, '').trim();
+  }
+
+  // 1. Добавляем выбор «🎨 Цвет уровня» в редактор карт
+  const titleInput = document.getElementById('lvlTitle');
+  if (titleInput && titleInput.parentElement) {
+    const wrap = document.createElement('label');
+    wrap.style.cssText = 'display:inline-flex;align-items:center;gap:6px;background:#0f172a;border:1px solid #334155;padding:4px 9px;border-radius:8px;font-size:12px;color:#cbd5e1;cursor:pointer';
+    wrap.innerHTML = `<span>🎨 Цвет уровня:</span><input type="color" id="lvlTargetColor" value="#38bdf8" style="width:26px;height:22px;border:none;background:none;cursor:pointer">`;
+    titleInput.parentElement.appendChild(wrap);
+
+    const colorInp = document.getElementById('lvlTargetColor');
+    colorInp.addEventListener('input', () => {
+      const key = cleanTitle(titleInput.value);
+      if (key) {
+        levelColors[key] = colorInp.value;
+        saveColors();
+      }
+    });
+
+    titleInput.addEventListener('input', () => {
+      const key = cleanTitle(titleInput.value);
+      if (key && levelColors[key]) {
+        colorInp.value = levelColors[key];
+      }
+    });
+  }
+
+  // При сохранении уровня в редакторе закрепляем выбранный цвет за этим уровнем
+  const origSave = window.saveCurrentLevel;
+  if (typeof origSave === 'function') {
+    window.saveCurrentLevel = function() {
+      const key = cleanTitle((document.getElementById('lvlTitle') || {}).value);
+      const col = (document.getElementById('lvlTargetColor') || {}).value;
+      if (key && col) {
+        levelColors[key] = col;
+        saveColors();
+      }
+      return origSave.apply(this, arguments);
+    };
+  }
+
+  // 2. Красиво окрашиваем рамки и заголовки карточек уровней в главном меню + кнопка быстрой смены цвета
+  const menuObserver = new MutationObserver(() => {
+    const list = document.getElementById('levelList');
+    if (!list) return;
+    list.querySelectorAll('.lvlCard').forEach(card => {
+      const bEl = card.querySelector('b');
+      if (!bEl) return;
+      const key = cleanTitle(bEl.textContent);
+      const col = levelColors[key];
+      if (col) {
+        card.style.borderColor = col;
+        card.style.boxShadow = `inset 4px 0 0 ${col}, 0 4px 16px rgba(0,0,0,0.45)`;
+        bEl.style.color = col;
+      }
+      if (!card.querySelector('.lvlColorPickBtn')) {
+        const btnBox = card.querySelector('div:last-child');
+        if (!btnBox) return;
+        const pick = document.createElement('input');
+        pick.type = 'color';
+        pick.className = 'lvlColorPickBtn';
+        pick.title = 'Задать целевой цвет уровня';
+        pick.value = col || '#38bdf8';
+        pick.style.cssText = 'width:28px;height:28px;border:1px solid #334155;border-radius:6px;background:#090d16;cursor:pointer;padding:1px';
+        pick.onchange = () => {
+          levelColors[key] = pick.value;
+          saveColors();
+          card.style.borderColor = pick.value;
+          card.style.boxShadow = `inset 4px 0 0 ${pick.value}, 0 4px 16px rgba(0,0,0,0.45)`;
+          bEl.style.color = pick.value;
+        };
+        btnBox.insertBefore(pick, btnBox.firstChild);
+      }
+    });
+  });
+  menuObserver.observe(document.body, { childList: true, subtree: true });
+
+  // 3. Применяем целевой цвет уровня к фону и обводке игрового экрана во время игры
+  const origStart = window.startGame;
+  if (typeof origStart === 'function') {
+    window.startGame = function(lvl) {
+      const res = origStart.apply(this, arguments);
+      const gs = document.getElementById('gameScreen');
+      const key = cleanTitle(lvl && lvl.title);
+      const col = levelColors[key];
+      if (gs) {
+        if (col) {
+          gs.style.background = `radial-gradient(circle at 50% 25%, ${col}33 0%, #050811 78%)`;
+          gs.style.boxShadow = `inset 0 0 70px ${col}26`;
+        } else {
+          gs.style.background = '';
+          gs.style.boxShadow = '';
+        }
+      }
+      return res;
+    };
+  }
+})();
+</script>
+
 </body>
 </html>
