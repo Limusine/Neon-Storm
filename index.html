@@ -1837,5 +1837,71 @@ window.updateLiveLeftLeaderboard = function() {
   }
 })();
 </script>
+  <script>
+// === ВОЗВРАТ ПРОСЛУШИВАНИЯ НА ПРОБЕЛ (SPACE) И ЖИВОЙ ЗАПИСИ НОТ В РЕДАКТОРЕ (D F H J / 1 2 3 4) ===
+(function() {
+  const RECORD_LANES = { KeyD: 0, Digit1: 0, KeyF: 1, Digit2: 1, KeyH: 2, Digit3: 2, KeyJ: 3, Digit4: 3 };
+  let lastLiveTapAt = {};
+
+  window.addEventListener('keydown', function(e) {
+    if (e.repeat) return;
+
+    // Не перехватываем клавиши, если пользователь печатает в текстовом поле
+    const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+    // Проверяем, открыт ли сейчас экран редактора (scrEdit)
+    const scrEdit = document.getElementById('scrEdit');
+    const isEditorOpen = scrEdit && scrEdit.style.display !== 'none';
+    if (!isEditorOpen) return;
+
+    // 1. ПРОБЕЛ (Space) — запуск / пауза прослушивания в редакторе
+    if (e.code === 'Space') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+
+      if (typeof toggleEditorPlay === 'function') {
+        toggleEditorPlay();
+        return;
+      }
+      const playBtn = document.getElementById('edPlayBtn') ||
+        Array.from(scrEdit.querySelectorAll('button')).find(b => /Прослушать|Пауза|Стоп|▶|⏸/i.test(b.textContent));
+      if (playBtn) playBtn.click();
+      return;
+    }
+
+    // 2. D F H J (или 1 2 3 4) — ставить ноты в реальном времени во время прослушивания
+    const lane = RECORD_LANES[e.code];
+    if (lane === undefined) return;
+
+    const audioEl = (typeof edAudio !== 'undefined' && edAudio) ? edAudio : document.querySelector('#scrEdit audio, audio');
+    const isPlaying = (typeof edPlaying !== 'undefined' && edPlaying) || (audioEl && !audioEl.paused && audioEl.currentTime > 0);
+    if (!isPlaying) return;
+
+    e.preventDefault();
+    e.stopImmediatePropagation();
+
+    const nowMs = performance.now();
+    if (nowMs - (lastLiveTapAt[lane] || 0) < 45) return;
+    lastLiveTapAt[lane] = nowMs;
+
+    const rawTime = audioEl ? Number(audioEl.currentTime || 0) : ((typeof edCurTime !== 'undefined') ? Number(edCurTime) : 0);
+    const bpmVal = Number((document.getElementById('edBpm') || {}).value || (typeof editLvl !== 'undefined' && editLvl ? editLvl.bpm : 140)) || 140;
+    const step = (60 / bpmVal) / 4; // привязка к 1/16 сетке
+    const snappedTime = Number((Math.round(rawTime / step) * step).toFixed(3));
+
+    if (typeof editLvl !== 'undefined' && editLvl && Array.isArray(editLvl.notes)) {
+      const exists = editLvl.notes.some(n => n.lane === lane && Math.abs(n.time - snappedTime) < 0.03);
+      if (!exists) {
+        editLvl.notes.push({ time: snappedTime, lane: lane, dur: 0 });
+        editLvl.notes.sort((a, b) => a.time - b.time || a.lane - b.lane);
+        if (typeof renderEditorTimeline === 'function') renderEditorTimeline();
+        if (typeof drawEditor === 'function') drawEditor();
+        if (typeof playHitSfx === 'function') playHitSfx(lane);
+      }
+    }
+  }, true);
+})();
+</script>
 </body>
 </html>
