@@ -1163,6 +1163,210 @@
   }, 200);
 })();
 </script>
+  <script>
+// === ФОНОВАЯ МУЗЫКА МЕНЮ: МУЗЫКА УРОВНЯ ИЛИ ПО ССЫЛКЕ (YOUTUBE / SPOTIFY / MP3) ===
+(function() {
+  const BGM_EXT_KEY = 'ns_bgm_extended_v1';
+  let extCfg = Object.assign({
+    sourceType: 'level', // 'level' | 'link' | 'default'
+    linkPlatform: 'youtube', // 'youtube' | 'spotify' | 'mp3'
+    linkUrl: '',
+    selectedLevelTitle: ''
+  }, JSON.parse(localStorage.getItem(BGM_EXT_KEY) || '{}'));
+
+  function saveExtCfg() {
+    localStorage.setItem(BGM_EXT_KEY, JSON.stringify(extCfg));
+  }
+
+  // Скрытый/компактный контейнер для YouTube / Spotify Embed-плеера в меню
+  const embedHost = document.createElement('div');
+  embedHost.id = 'nsMenuEmbedHost';
+  embedHost.style.cssText = 'position:fixed;bottom:14px;right:14px;width:300px;height:80px;z-index:70;border-radius:12px;overflow:hidden;box-shadow:0 8px 25px rgba(0,0,0,0.8);border:1px solid #38bdf8;display:none;background:#090d16';
+  document.body.appendChild(embedHost);
+
+  const directLinkAudio = new Audio();
+  directLinkAudio.loop = true;
+  let activeLevelBgmUrl = null;
+  let lastAppliedSignature = '';
+
+  function parseMusicLink(url, platformHint) {
+    const clean = (url || '').trim();
+    if (!clean) return null;
+
+    // Проверка YouTube / YouTube Music
+    const ytMatch = clean.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+    if (ytMatch || platformHint === 'youtube') {
+      const id = ytMatch ? ytMatch.at(1) : null;
+      if (id) {
+        return {
+          type: 'iframe',
+          src: `https://youtube.com{id}?autoplay=1&loop=1&playlist=${id}&controls=1`,
+          height: '80px'
+        };
+      }
+    }
+
+    // Проверка Spotify (track / playlist / album)
+    const spMatch = clean.match(/open\.spotify\.com\/(track|playlist|album)\/([A-Za-z0-9]+)/);
+    if (spMatch || platformHint === 'spotify') {
+      if (spMatch) {
+        return {
+          type: 'iframe',
+          src: `https://spotify.com{spMatch.at(1)}/${spMatch.at(2)}?utm_source=generator&theme=0`,
+          height: '80px'
+        };
+      }
+    }
+
+    // Прямая аудиоссылка (.mp3 / .ogg / .wav)
+    return { type: 'audio', src: clean };
+  }
+
+  // Добавляем расширенный блок выбора музыки в окно «⚙️ Настройки»
+  const setCard = document.querySelector('#settingsModal .modalCard');
+  if (setCard) {
+    const box = document.createElement('div');
+    box.className = 'lvlRow';
+    box.style.cssText = 'flex-direction:column;align-items:stretch;border-color:#38bdf8';
+    box.innerHTML = `
+      <b style="color:#38bdf8">🎧 Источник фоновой музыки меню (Музыка уровня / YouTube / Spotify)</b>
+      <div class="row">
+        <select id="extBgmSourceSel" style="flex:1">
+          <option value="level">🎵 Музыка выбранного уровня</option>
+          <option value="link">🔗 По ссылке (YouTube / Spotify / MP3)</option>
+          <option value="default">✨ Стандартный (из настроек выше)</option>
+        </select>
+        <select id="extBgmLevelSel" style="flex:1;display:none"></select>
+      </div>
+      <div id="extBgmLinkRow" class="row" style="display:none">
+        <select id="extBgmPlatSel" style="width:120px">
+          <option value="youtube">YouTube</option>
+          <option value="spotify">Spotify</option>
+          <option value="mp3">Прямой MP3</option>
+        </select>
+        <input type="text" id="extBgmUrlInp" placeholder="Вставь ссылку на трек YouTube или Spotify..." style="flex:1">
+        <button class="btn blue" id="extBgmApplyBtn">▶ Вкл</button>
+      </div>
+    `;
+    setCard.appendChild(box);
+
+    const srcSel = document.getElementById('extBgmSourceSel');
+    const lvlSel = document.getElementById('extBgmLevelSel');
+    const linkRow = document.getElementById('extBgmLinkRow');
+    const platSel = document.getElementById('extBgmPlatSel');
+    const urlInp = document.getElementById('extBgmUrlInp');
+
+    function refreshLevelOptions() {
+      const lvls = (typeof savedLevels !== 'undefined' && Array.isArray(savedLevels)) ? savedLevels : new Array();
+      lvlSel.innerHTML = lvls.map(l => `<option value="${l.title}">${l.title}</option>`).join('');
+      if (extCfg.selectedLevelTitle) lvlSel.value = extCfg.selectedLevelTitle;
+    }
+
+    function syncUiVisibility() {
+      srcSel.value = extCfg.sourceType;
+      platSel.value = extCfg.linkPlatform;
+      urlInp.value = extCfg.linkUrl;
+      lvlSel.style.display = extCfg.sourceType === 'level' ? 'block' : 'none';
+      linkRow.style.display = extCfg.sourceType === 'link' ? 'flex' : 'none';
+      if (extCfg.sourceType === 'level') refreshLevelOptions();
+    }
+
+    srcSel.onchange = () => {
+      extCfg.sourceType = srcSel.value;
+      if (extCfg.sourceType === 'level') {
+        refreshLevelOptions();
+        extCfg.selectedLevelTitle = lvlSel.value;
+      }
+      saveExtCfg();
+      syncUiVisibility();
+      lastAppliedSignature = '';
+    };
+
+    lvlSel.onchange = () => {
+      extCfg.selectedLevelTitle = lvlSel.value;
+      saveExtCfg();
+      lastAppliedSignature = '';
+    };
+
+    platSel.onchange = () => {
+      extCfg.linkPlatform = platSel.value;
+      saveExtCfg();
+    };
+
+    document.getElementById('extBgmApplyBtn').onclick = () => {
+      extCfg.linkUrl = urlInp.value.trim();
+      extCfg.linkPlatform = platSel.value;
+      saveExtCfg();
+      lastAppliedSignature = '';
+    };
+
+    syncUiVisibility();
+  }
+
+  // Фоновый контроллер воспроизведения выбранной музыки в меню
+  setInterval(async () => {
+    const scrGame = document.getElementById('scrGame');
+    const inGame = scrGame && scrGame.style.display !== 'none';
+    const vol = Number((document.getElementById('cfgVolBgm') || {}).value || 30) / 100;
+
+    if (inGame || extCfg.sourceType === 'default' || vol <= 0.01) {
+      if (!directLinkAudio.paused) directLinkAudio.pause();
+      if (embedHost.style.display !== 'none') {
+        embedHost.style.display = 'none';
+        embedHost.innerHTML = '';
+        lastAppliedSignature = '';
+      }
+      return;
+    }
+
+    // Если выбрана «Музыка уровня» -> берём трек из IndexedDB выбранного уровня
+    if (extCfg.sourceType === 'level') {
+      embedHost.style.display = 'none';
+      embedHost.innerHTML = '';
+      const targetTitle = extCfg.selectedLevelTitle || ((typeof savedLevels !== 'undefined' && savedLevels.at(0)) ? savedLevels.at(0).title : '');
+      const sig = 'level:' + targetTitle;
+      if (sig !== lastAppliedSignature && targetTitle && typeof getBlobDB === 'function') {
+        lastAppliedSignature = sig;
+        const blob = await getBlobDB('track_' + targetTitle);
+        if (blob) {
+          if (activeLevelBgmUrl) URL.revokeObjectURL(activeLevelBgmUrl);
+          activeLevelBgmUrl = URL.createObjectURL(blob);
+          directLinkAudio.src = activeLevelBgmUrl;
+        }
+      }
+      directLinkAudio.volume = vol;
+      if (directLinkAudio.src && directLinkAudio.paused) directLinkAudio.play().catch(() => {});
+      return;
+    }
+
+    // Если выбрано «По ссылке (YouTube / Spotify / MP3)»
+    if (extCfg.sourceType === 'link' && extCfg.linkUrl) {
+      const sig = `link:${extCfg.linkPlatform}:${extCfg.linkUrl}`;
+      const parsed = parseMusicLink(extCfg.linkUrl, extCfg.linkPlatform);
+      if (!parsed) return;
+
+      if (parsed.type === 'iframe') {
+        if (!directLinkAudio.paused) directLinkAudio.pause();
+        if (sig !== lastAppliedSignature) {
+          lastAppliedSignature = sig;
+          embedHost.style.height = parsed.height;
+          embedHost.innerHTML = `<iframe src="${parsed.src}" width="100%" height="100%" frameborder="0" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"></iframe>`;
+        }
+        embedHost.style.display = 'block';
+      } else {
+        embedHost.style.display = 'none';
+        embedHost.innerHTML = '';
+        if (sig !== lastAppliedSignature) {
+          lastAppliedSignature = sig;
+          directLinkAudio.src = parsed.src;
+        }
+        directLinkAudio.volume = vol;
+        if (directLinkAudio.paused) directLinkAudio.play().catch(() => {});
+      }
+    }
+  }, 450);
+})();
+</script>
 </body>
 </html>
 
