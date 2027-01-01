@@ -1509,6 +1509,38 @@
   requestAnimationFrame(renderSmoothClickFx);
 })();
 </script>
+  <script>
+// === ФИКСИРОВАННЫЕ ИТОГОВЫЕ РЕКОРДЫ В ЛЕВОМ ЛИДЕРБОРДЕ (БЕЗ ПЛАВНОГО НАБОРА) ===
+window.updateLiveLeftLeaderboard = function() {
+  const box = document.getElementById('liveLeftLb');
+  if (!box) return;
+  if (typeof leftMode !== 'undefined' && leftMode === 'off') { box.style.display = 'none'; return; }
+  box.style.display = 'flex';
+
+  const myNick = (typeof currentUser !== 'undefined' && currentUser) ? currentUser.nick : 'Limusine';
+  const titleKey = (typeof activeLvl !== 'undefined' && activeLvl) ? activeLvl.title : '';
+  const runs = (typeof mapRecords !== 'undefined' && Array.isArray(mapRecords[titleKey])) ? mapRecords[titleKey] : new Array();
+  const list = new Array();
+
+  if (typeof leftMode === 'undefined' || leftMode === 'players') {
+    const byNick = new Map();
+    runs.forEach(r => { if (!byNick.has(r.nick) || r.score > byNick.get(r.nick).score) byNick.set(r.nick, r); });
+    byNick.forEach(r => list.push({ label: r.nick === myNick ? `${r.nick} (Рекорд)` : r.nick, score: r.score, combo: r.combo, me: false }));
+  } else {
+    runs.filter(r => r.nick === myNick).slice(0, 4).forEach((r, i) => list.push({ label: `PB #${i + 1}`, score: r.score, combo: r.combo, me: false }));
+  }
+
+  const curScore = (typeof st !== 'undefined' && st) ? st.score : 0;
+  const curCombo = (typeof st !== 'undefined' && st) ? st.combo : 0;
+  list.push({ label: myNick, score: curScore, combo: curCombo, me: true });
+  list.sort((a, b) => b.score - a.score);
+
+  box.innerHTML = list.slice(0, 6).map((item, idx) => `<div class="lbLiveCard" style="border-right-color:${item.me ? '#38bdf8' : 'rgba(148,163,184,0.4)'};background:${item.me ? 'rgba(15,23,42,0.9)' : 'rgba(9,13,22,0.72)'}">
+    <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;color:${item.me ? '#fff' : '#94a3b8'}"><span>${item.label}</span><span style="color:${item.me ? '#38bdf8' : '#475569'}">#${idx + 1}</span></div>
+    <div style="display:flex;justify-content:space-between;font-size:11px;color:${item.me ? '#e2e8f0' : '#64748b'};margin-top:2px"><span>${Number(item.score || 0).toLocaleString('ru-RU')}</span><span>${item.combo || 0}x</span></div>
+  </div>`).join('');
+};
+</script>
 </body>
 </html>
 
