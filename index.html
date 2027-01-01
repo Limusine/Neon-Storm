@@ -2933,6 +2933,377 @@
   }, 30);
 })();
 </script>
+<script>
+// === МЕНЮ НАСТРОЕК: ЗВУКИ ВСЕХ КНОПОК, ЗВУК КЛИКОВ (D F H J), ФОНОВАЯ МУЗЫКА МЕНЮ И ГРОМКОСТЬ ===
+(function() {
+  const CFG_KEY = 'neon_storm_audio_settings_v1';
+  let cfg = Object.assign({
+    btnPreset: 'neon',     // 'neon' | 'osu' | 'mech' | 'custom' | 'off'
+    hitPreset: 'tick',     // 'tick' | 'mech' | 'drum' | 'custom' | 'off'
+    bgmMode: 'ambient',    // 'ambient' | 'custom' | 'off'
+    volButtons: 0.45,
+    volHits: 0.65,
+    volBgm: 0.30,
+    volGame: 0.85
+  }, JSON.parse(localStorage.getItem(CFG_KEY) || '{}'));
+
+  function saveCfg() {
+    localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+  }
+
+  // IndexedDB для хранения пользовательских звуков кнопок, кликов и фоновой музыки меню
+  function openSettingsDB() {
+    return new Promise((res, rej) => {
+      const req = indexedDB.open('NeonStormSettingsMediaDB', 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('media');
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+  }
+  async function putMedia(key, blob) {
+    try {
+      const db = await openSettingsDB();
+      db.transaction('media', 'readwrite').objectStore('media').put(blob, key);
+    } catch (e) {}
+  }
+  async function getMedia(key) {
+    try {
+      const db = await openSettingsDB();
+      return await new Promise(res => {
+        const r = db.transaction('media', 'readonly').objectStore('media').get(key);
+        r.onsuccess = () => res(r.result || null);
+        r.onerror = () => res(null);
+      });
+    } catch (e) { return null; }
+  }
+
+  const uiCtx = new (window.AudioContext || window.webkitAudioContext)();
+  let customBtnUrl = null;
+  let customHitUrl = null;
+  let menuBgmAudio = new Audio();
+  menuBgmAudio.loop = true;
+  let ambientTimer = null;
+
+  // Загружаем сохранённые пользовательские аудиофайлы при старте
+  (async function restoreCustomMedia() {
+    const bBlob = await getMedia('custom_btn_sfx');
+    if (bBlob) customBtnUrl = URL.createObjectURL(bBlob);
+    const hBlob = await getMedia('custom_hit_sfx');
+    if (hBlob) customHitUrl = URL.createObjectURL(hBlob);
+    const bgmBlob = await getMedia('custom_menu_bgm');
+    if (bgmBlob) menuBgmAudio.src = URL.createObjectURL(bgmBlob);
+  })();
+
+  function playUiButtonSound() {
+    if (cfg.btnPreset === 'off' || cfg.volButtons <= 0.01) return;
+    if (cfg.btnPreset === 'custom' && customBtnUrl) {
+      const a = new Audio(customBtnUrl);
+      a.volume = cfg.volButtons;
+      a.play().catch(() => {});
+      return;
+    }
+    if (uiCtx.state === 'suspended') uiCtx.resume();
+    const now = uiCtx.currentTime;
+    const osc = uiCtx.createOscillator();
+    const g = uiCtx.createGain();
+
+    if (cfg.btnPreset === 'osu') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(860, now + 0.055);
+      g.gain.setValueAtTime(cfg.volButtons * 0.35, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+      osc.connect(g); g.connect(uiCtx.destination);
+      osc.start(now); osc.stop(now + 0.065);
+    } else if (cfg.btnPreset === 'mech') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1100, now);
+      osc.frequency.exponentialRampToValueAtTime(240, now + 0.035);
+      g.gain.setValueAtTime(cfg.volButtons * 0.4, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+      osc.connect(g); g.connect(uiCtx.destination);
+      osc.start(now); osc.stop(now + 0.045);
+    } else {
+      // 'neon' по умолчанию
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(680, now);
+      osc.frequency.exponentialRampToValueAtTime(420, now + 0.045);
+      g.gain.setValueAtTime(cfg.volButtons * 0.3, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+      osc.connect(g); g.connect(uiCtx.destination);
+      osc.start(now); osc.stop(now + 0.055);
+    }
+  }
+
+  function playCustomKeyHitSound() {
+    if (cfg.hitPreset === 'off' || cfg.volHits <= 0.01) return;
+    if (cfg.hitPreset === 'custom' && customHitUrl) {
+      const a = new Audio(customHitUrl);
+      a.volume = cfg.volHits;
+      a.play().catch(() => {});
+      return;
+    }
+    if (uiCtx.state === 'suspended') uiCtx.resume();
+    const now = uiCtx.currentTime;
+    const osc = uiCtx.createOscillator();
+    const g = uiCtx.createGain();
+
+    if (cfg.hitPreset === 'mech') {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(950, now);
+      osc.frequency.exponentialRampToValueAtTime(180, now + 0.03);
+      g.gain.setValueAtTime(cfg.volHits * 0.25, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
+    } else if (cfg.hitPreset === 'drum') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(320, now);
+      osc.frequency.exponentialRampToValueAtTime(75, now + 0.065);
+      g.gain.setValueAtTime(cfg.volHits * 0.45, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    } else {
+      // 'tick'
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1250, now);
+      osc.frequency.exponentialRampToValueAtTime(600, now + 0.025);
+      g.gain.setValueAtTime(cfg.volHits * 0.3, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+    }
+    osc.connect(g); g.connect(uiCtx.destination);
+    osc.start(now); osc.stop(now + 0.075);
+  }
+
+  // Озвучиваем нажатия на ВСЕ кнопки и селекты сайта
+  document.addEventListener('click', e => {
+    const target = e.target.closest('button, select, input[type="color"]');
+    if (target) playUiButtonSound();
+  }, true);
+
+  // Озвучиваем игровые нажатия D, F, H, J (если включён выбранный звук кликов)
+  window.addEventListener('keydown', e => {
+    if (e.repeat) return;
+    if (e.code === 'KeyD' || e.code === 'KeyF' || e.code === 'KeyH' || e.code === 'KeyJ') {
+      const gs = document.getElementById('gameScreen');
+      if (gs && getComputedStyle(gs).display !== 'none') {
+        playCustomKeyHitSound();
+      }
+    }
+  }, true);
+
+  // Управление фоновой музыкой в меню (играет только когда не запущен игровой уровень)
+  const AMBIENT_NOTES = new Array(261.63, 329.63, 392.00, 493.88, 523.25, 392.00, 329.63, 293.66);
+  let ambStep = 0;
+
+  function updateMenuBgmState() {
+    const gs = document.getElementById('gameScreen');
+    const inGame = gs && getComputedStyle(gs).display !== 'none';
+
+    if (inGame || cfg.bgmMode === 'off' || cfg.volBgm <= 0.01) {
+      if (!menuBgmAudio.paused) menuBgmAudio.pause();
+      if (ambientTimer) { clearInterval(ambientTimer); ambientTimer = null; }
+      return;
+    }
+
+    if (cfg.bgmMode === 'custom' && menuBgmAudio.src) {
+      if (ambientTimer) { clearInterval(ambientTimer); ambientTimer = null; }
+      menuBgmAudio.volume = cfg.volBgm;
+      if (menuBgmAudio.paused) menuBgmAudio.play().catch(() => {});
+    } else if (cfg.bgmMode === 'ambient') {
+      if (!menuBgmAudio.paused) menuBgmAudio.pause();
+      if (!ambientTimer) {
+        ambientTimer = setInterval(() => {
+          if (uiCtx.state === 'suspended') return;
+          const now = uiCtx.currentTime;
+          const osc = uiCtx.createOscillator();
+          const g = uiCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(AMBIENT_NOTES.at(ambStep % AMBIENT_NOTES.length), now);
+          g.gain.setValueAtTime(0.001, now);
+          g.gain.linearRampToValueAtTime(cfg.volBgm * 0.14, now + 0.25);
+          g.gain.exponentialRampToValueAtTime(0.0005, now + 1.4);
+          osc.connect(g); g.connect(uiCtx.destination);
+          osc.start(now); osc.stop(now + 1.45);
+          ambStep++;
+        }, 1100);
+      }
+    }
+  }
+  setInterval(updateMenuBgmState, 400);
+  // Добавляем кнопку «⚙️ Настройки» в главное меню и в окно паузы
+  const menuRow = document.querySelector('#menuScreen .row');
+  if (menuRow) {
+    const setBtn = document.createElement('button');
+    setBtn.className = 'btn';
+    setBtn.style.cssText = 'border-color:#94a3b8;background:#1e293b;color:#f8fafc';
+    setBtn.textContent = '⚙️ Настройки';
+    setBtn.onclick = openSettingsModal;
+    menuRow.appendChild(setBtn);
+  }
+
+  const pauseCard = document.querySelector('#neonPauseOverlay > div');
+  if (pauseCard) {
+    const pSetBtn = document.createElement('button');
+    pSetBtn.className = 'btn';
+    pSetBtn.style.cssText = 'background:#1e293b;border-color:#38bdf8;padding:11px;font-size:14px';
+    pSetBtn.textContent = '⚙️ Настройки звука';
+    pSetBtn.onclick = openSettingsModal;
+    const quitBtn = document.getElementById('pauseQuitBtn');
+    if (quitBtn) pauseCard.insertBefore(pSetBtn, quitBtn);
+  }
+
+  // Модальное окно Настроек
+  const setModal = document.createElement('div');
+  setModal.style.cssText = 'position:fixed;inset:0;background:rgba(4,7,15,.95);backdrop-filter:blur(6px);z-index:10080;display:none;align-items:center;justify-content:center;padding:18px;font-family:"Segoe UI",sans-serif;color:#fff';
+  setModal.innerHTML = `<div style="background:#0f172a;border:1px solid #38bdf8;border-radius:16px;max-width:540px;width:100%;max-height:88vh;overflow-y:auto;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.9);display:flex;flex-direction:column;gap:14px">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h2 style="color:#38bdf8;font-size:20px">⚙️ НАСТРОЙКИ ЗВУКА И МУЗЫКИ</h2>
+      <button id="setCloseBtn" class="btn" style="background:#dc2626;border:none">✕</button>
+    </div>
+
+    <!-- 1. ЗВУК ВСЕХ КНОПОК -->
+    <div style="background:#090d16;border:1px solid #1e293b;border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px">
+      <b style="color:#e0f2fe;font-size:14px">🔘 Звук нажатия кнопок интерфейса</b>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <select id="cfgBtnPreset" style="flex:1;background:#0f172a;color:#fff;border:1px solid #334155;padding:6px 9px;border-radius:7px">
+          <option value="neon">Неоновый щелчок</option>
+          <option value="osu">Мягкий поп (osu!)</option>
+          <option value="mech">Механический свитч</option>
+          <option value="custom">Свой файл с ПК</option>
+          <option value="off">Выключен</option>
+        </select>
+        <label class="btn" style="font-size:12px;padding:6px 10px">📁 Свой звук<input type="file" id="cfgBtnFile" accept="audio/*" style="display:none"></label>
+      </div>
+      <label style="font-size:12px;color:#94a3b8;display:flex;align-items:center;gap:10px">
+        <span>Громкость кнопок: <b id="lblVolBtn" style="color:#38bdf8">45%</b></span>
+        <input type="range" id="cfgVolBtn" min="0" max="100" value="45" style="flex:1;accent-color:#38bdf8">
+      </label>
+    </div>
+
+    <!-- 2. ЗВУК КЛИКОВ В ИГРЕ (D F H J) -->
+    <div style="background:#090d16;border:1px solid #1e293b;border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px">
+      <b style="color:#e0f2fe;font-size:14px">🎹 Звук кликов в игре (клавиши D • F • H • J)</b>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <select id="cfgHitPreset" style="flex:1;background:#0f172a;color:#fff;border:1px solid #334155;padding:6px 9px;border-radius:7px">
+          <option value="tick">Классический ритм-тик</option>
+          <option value="mech">Механическая клавиатура</option>
+          <option value="drum">Барабанный обод (Rimshot)</option>
+          <option value="custom">Свой хитсаунд с ПК</option>
+          <option value="off">Выключен</option>
+        </select>
+        <label class="btn" style="font-size:12px;padding:6px 10px">📁 Свой клик<input type="file" id="cfgHitFile" accept="audio/*" style="display:none"></label>
+      </div>
+      <label style="font-size:12px;color:#94a3b8;display:flex;align-items:center;gap:10px">
+        <span>Громкость кликов: <b id="lblVolHit" style="color:#4ade80">65%</b></span>
+        <input type="range" id="cfgVolHit" min="0" max="100" value="65" style="flex:1;accent-color:#4ade80">
+      </label>
+    </div>
+
+    <!-- 3. ФОНОВАЯ МУЗЫКА МЕНЮ И ГРОМКОСТЬ УРОВНЕЙ -->
+    <div style="background:#090d16;border:1px solid #1e293b;border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px">
+      <b style="color:#e0f2fe;font-size:14px">🎶 Фоновая музыка в меню и общая громкость</b>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <select id="cfgBgmMode" style="flex:1;background:#0f172a;color:#fff;border:1px solid #334155;padding:6px 9px;border-radius:7px">
+          <option value="ambient">Встроенный неоновый эмбиент</option>
+          <option value="custom">Свой трек с ПК (сохраняется навсегда)</option>
+          <option value="off">Без фоновой музыки</option>
+        </select>
+        <label class="btn" style="font-size:12px;padding:6px 10px;border-color:#facc15;color:#fef08a">🎵 Загрузить BGM<input type="file" id="cfgBgmFile" accept="audio/*" style="display:none"></label>
+      </div>
+      <label style="font-size:12px;color:#94a3b8;display:flex;align-items:center;gap:10px">
+        <span>Громкость фоновой музыки меню: <b id="lblVolBgm" style="color:#facc15">30%</b></span>
+        <input type="range" id="cfgVolBgm" min="0" max="100" value="30" style="flex:1;accent-color:#facc15">
+      </label>
+      <label style="font-size:12px;color:#94a3b8;display:flex;align-items:center;gap:10px">
+        <span>Громкость музыки в уровнях: <b id="lblVolGame" style="color:#a855f7">85%</b></span>
+        <input type="range" id="cfgVolGame" min="0" max="100" value="85" style="flex:1;accent-color:#a855f7">
+      </label>
+    </div>
+  </div>`;
+  document.body.appendChild(setModal);
+
+  function openSettingsModal() {
+    document.getElementById('cfgBtnPreset').value = cfg.btnPreset;
+    document.getElementById('cfgHitPreset').value = cfg.hitPreset;
+    document.getElementById('cfgBgmMode').value = cfg.bgmMode;
+    document.getElementById('cfgVolBtn').value = Math.round(cfg.volButtons * 100);
+    document.getElementById('lblVolBtn').textContent = Math.round(cfg.volButtons * 100) + '%';
+    document.getElementById('cfgVolHit').value = Math.round(cfg.volHits * 100);
+    document.getElementById('lblVolHit').textContent = Math.round(cfg.volHits * 100) + '%';
+    document.getElementById('cfgVolBgm').value = Math.round(cfg.volBgm * 100);
+    document.getElementById('lblVolBgm').textContent = Math.round(cfg.volBgm * 100) + '%';
+    document.getElementById('cfgVolGame').value = Math.round(cfg.volGame * 100);
+    document.getElementById('lblVolGame').textContent = Math.round(cfg.volGame * 100) + '%';
+    setModal.style.display = 'flex';
+  }
+
+  document.getElementById('setCloseBtn').onclick = () => { setModal.style.display = 'none'; };
+  document.getElementById('cfgBtnPreset').onchange = e => { cfg.btnPreset = e.target.value; saveCfg(); playUiButtonSound(); };
+  document.getElementById('cfgHitPreset').onchange = e => { cfg.hitPreset = e.target.value; saveCfg(); playCustomKeyHitSound(); };
+  document.getElementById('cfgBgmMode').onchange = e => { cfg.bgmMode = e.target.value; saveCfg(); updateMenuBgmState(); };
+
+  document.getElementById('cfgVolBtn').oninput = e => {
+    cfg.volButtons = Number(e.target.value) / 100;
+    document.getElementById('lblVolBtn').textContent = e.target.value + '%';
+    saveCfg();
+  };
+  document.getElementById('cfgVolHit').oninput = e => {
+    cfg.volHits = Number(e.target.value) / 100;
+    document.getElementById('lblVolHit').textContent = e.target.value + '%';
+    saveCfg();
+  };
+  document.getElementById('cfgVolBgm').oninput = e => {
+    cfg.volBgm = Number(e.target.value) / 100;
+    document.getElementById('lblVolBgm').textContent = e.target.value + '%';
+    menuBgmAudio.volume = cfg.volBgm;
+    saveCfg();
+  };
+  document.getElementById('cfgVolGame').oninput = e => {
+    cfg.volGame = Number(e.target.value) / 100;
+    document.getElementById('lblVolGame').textContent = e.target.value + '%';
+    saveCfg();
+  };
+
+  document.getElementById('cfgBtnFile').onchange = async e => {
+    const f = e.target.files.item(0); if (!f) return;
+    await putMedia('custom_btn_sfx', f);
+    customBtnUrl = URL.createObjectURL(f);
+    cfg.btnPreset = 'custom';
+    document.getElementById('cfgBtnPreset').value = 'custom';
+    saveCfg(); playUiButtonSound();
+  };
+  document.getElementById('cfgHitFile').onchange = async e => {
+    const f = e.target.files.item(0); if (!f) return;
+    await putMedia('custom_hit_sfx', f);
+    customHitUrl = URL.createObjectURL(f);
+    cfg.hitPreset = 'custom';
+    document.getElementById('cfgHitPreset').value = 'custom';
+    saveCfg(); playCustomKeyHitSound();
+  };
+  document.getElementById('cfgBgmFile').onchange = async e => {
+    const f = e.target.files.item(0); if (!f) return;
+    await putMedia('custom_menu_bgm', f);
+    menuBgmAudio.src = URL.createObjectURL(f);
+    cfg.bgmMode = 'custom';
+    document.getElementById('cfgBgmMode').value = 'custom';
+    saveCfg(); updateMenuBgmState();
+  };
+
+  // Применяем настройку громкости уровней к аудиопотоку Web Audio API
+  if (typeof audioCtx !== 'undefined' && audioCtx.createGain) {
+    const origConnect = AudioBufferSourceNode.prototype.connect;
+    AudioBufferSourceNode.prototype.connect = function(dest) {
+      if (dest === audioCtx.destination) {
+        const masterGain = audioCtx.createGain();
+        masterGain.gain.value = cfg.volGame;
+        origConnect.call(this, masterGain);
+        return masterGain.connect(dest);
+      }
+      return origConnect.apply(this, arguments);
+    };
+  }
+})();
+</script>
+</body>
+</html>
 
 </body>
 </html>
