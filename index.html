@@ -3314,7 +3314,267 @@
   };
   document.body.appendChild(b);
 })();
+<script>
+// === НОВЫЙ МНОГОЭКРАННЫЙ HUD ПО МАКЕТУ ИЗ PAINT (4 ЭКРАНА НАВИГАЦИИ) ===
+(function() {
+  const hudCss = document.createElement('style');
+  hudCss.textContent = `
+    .nsPaintScreen {
+      position: fixed; inset: 0; background: radial-gradient(circle at 25% 25%, #0f172a 0%, #050811 85%);
+      z-index: 8000; display: none; flex-direction: column; padding: 36px 44px;
+      font-family: "Segoe UI", system-ui, sans-serif; color: #f8fafc; overflow-y: auto;
+      transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .nsPaintMainBtn {
+      background: linear-gradient(135deg, rgba(30,41,59,0.92), rgba(15,23,42,0.95));
+      border: 2px solid #38bdf8; border-radius: 14px; color: #fff;
+      font-size: 26px; font-weight: 800; padding: 18px 32px; text-align: left;
+      cursor: pointer; width: 100%; max-width: 460px;
+      box-shadow: 0 8px 25px rgba(0,0,0,0.55);
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s, box-shadow 0.2s;
+    }
+    .nsPaintMainBtn:hover {
+      transform: translateX(8px); border-color: #facc15; box-shadow: 0 0 24px rgba(56,189,248,0.4);
+    }
+    .nsPaintMainBtn:active { transform: scale(0.97); }
+    .nsPaintTopBtn {
+      background: #0f172a; border: 2px solid #38bdf8; border-radius: 10px; color: #fff;
+      font-size: 18px; font-weight: 800; padding: 10px 22px; cursor: pointer;
+      transition: transform 0.2s, border-color 0.2s;
+    }
+    .nsPaintTopBtn:hover { border-color: #facc15; transform: translateY(-2px); }
+    .nsPaintBox {
+      margin-top: 22px; flex: 1; background: rgba(9, 13, 22, 0.88);
+      border: 2px solid #334155; border-radius: 16px; padding: 20px;
+      display: flex; flex-direction: column; gap: 10px; overflow-y: auto;
+      box-shadow: inset 0 0 40px rgba(0,0,0,0.6);
+    }
+  `;
+  document.head.appendChild(hudCss);
 
+  // ЭКРАН 1: Главный экран («Neon Storm» + «Играть» + «Настройки»)
+  const scrHome = document.createElement('div');
+  scrHome.id = 'nsScrHome';
+  scrHome.className = 'nsPaintScreen';
+  scrHome.style.display = 'flex';
+  scrHome.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:16px">
+      <h1 style="font-size:58px;font-weight:900;letter-spacing:2px;background:linear-gradient(90deg,#f8fafc,#38bdf8,#a855f7);-webkit-background-clip:text;-webkit-text-fill-color:transparent">
+        Neon Storm
+      </h1>
+      <button id="nsHomeAccBtn" class="nsPaintTopBtn" style="font-size:14px;border-color:#4ade80;color:#bbf7d0">👤 Профиль</button>
+    </div>
+    <div style="margin-top:54px;display:flex;flex-direction:column;gap:22px">
+      <button id="nsGoHubBtn" class="nsPaintMainBtn" style="border-color:#38bdf8">▶ Играть</button>
+      <button id="nsGoSettingsBtn" class="nsPaintMainBtn" style="border-color:#94a3b8">⚙️ Настройки</button>
+    </div>
+  `;
+  document.body.appendChild(scrHome);
+
+  // ЭКРАН 2: После кнопки «Играть» («Редактор» / «Онлайн-уровни» / «Выйти»)
+  const scrHub = document.createElement('div');
+  scrHub.id = 'nsScrHub';
+  scrHub.className = 'nsPaintScreen';
+  scrHub.style.justifyContent = 'center';
+  scrHub.style.alignItems = 'center';
+  scrHub.innerHTML = `
+    <div style="width:100%;max-width:480px;display:flex;flex-direction:column;gap:20px">
+      <button id="nsHubEditorBtn" class="nsPaintMainBtn" style="border-color:#a855f7">🛠️ Редактор</button>
+      <button id="nsHubOnlineBtn" class="nsPaintMainBtn" style="border-color:#38bdf8">🌐 Онлайн-уровни</button>
+      <button id="nsHubBackBtn" class="nsPaintMainBtn" style="border-color:#ef4444;color:#fca5a5">⬅️ Выйти</button>
+    </div>
+  `;
+  document.body.appendChild(scrHub);
+
+  // ЭКРАН 3: Меню «Редактор» + окно «УРОВНИ ИГРОКА»
+  const scrEditorHub = document.createElement('div');
+  scrEditorHub.id = 'nsScrEditorHub';
+  scrEditorHub.className = 'nsPaintScreen';
+  scrEditorHub.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <button id="nsOpenStudioBtn" class="nsPaintTopBtn" style="border-color:#a855f7;background:#3b0764">🛠️ Редактор (Создать карту)</button>
+        <button id="nsImportMapBtn" class="nsPaintTopBtn" style="font-size:14px;border-color:#4ade80;color:#bbf7d0">📂 Импорт карты</button>
+      </div>
+      <button id="nsEdHubBackBtn" class="nsPaintTopBtn" style="border-color:#ef4444;color:#fca5a5">⬅️ Назад</button>
+    </div>
+    <div class="nsPaintBox">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px">
+        <h2 style="font-size:22px;letter-spacing:1px;color:#e0f2fe">УРОВНИ ИГРОКА</h2>
+        <span style="font-size:12px;color:#94a3b8">Твои сохранённые и встроенные уровни</span>
+      </div>
+      <div id="nsPlayerLevelsContainer" style="display:flex;flex-direction:column;gap:9px"></div>
+    </div>
+  `;
+  document.body.appendChild(scrEditorHub);
+
+  // ЭКРАН 4: «Топ» + «Онлайн-уровни» + окно «УРОВНИ»
+  const scrOnlineHub = document.createElement('div');
+  scrOnlineHub.id = 'nsScrOnlineHub';
+  scrOnlineHub.className = 'nsPaintScreen';
+  scrOnlineHub.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+      <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+        <button id="nsOnlineTopBtn" class="nsPaintTopBtn" style="border-color:#facc15;color:#fef08a">🏆 Топ</button>
+        <button id="nsOnlineRefreshBtn" class="nsPaintTopBtn" style="border-color:#38bdf8;background:#0c4a6e">🌐 Онлайн-уровни</button>
+      </div>
+      <button id="nsOnHubBackBtn" class="nsPaintTopBtn" style="border-color:#ef4444;color:#fca5a5">⬅️ Назад</button>
+    </div>
+    <div class="nsPaintBox">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px">
+        <h2 style="font-size:22px;letter-spacing:1px;color:#38bdf8">УРОВНИ</h2>
+        <span style="font-size:12px;color:#94a3b8">Опубликованные карты игроков со всего сайта</span>
+      </div>
+      <div id="nsOnlineLevelsContainer" style="display:flex;flex-direction:column;gap:9px"></div>
+    </div>
+  `;
+  document.body.appendChild(scrOnlineHub);
+   const allPaintScreens = new Array(scrHome, scrHub, scrEditorHub, scrOnlineHub);
+  let activePaintScreen = scrHome;
+
+  function showPaintScreen(targetScr) {
+    allPaintScreens.forEach(s => { s.style.display = (s === targetScr) ? 'flex' : 'none'; });
+    activePaintScreen = targetScr;
+    if (targetScr === scrEditorHub) renderPlayerLevelsList();
+    if (targetScr === scrOnlineHub) renderOnlineLevelsList();
+  }
+
+  // Прячем наш новый HUD, когда игрок зашёл внутрь самого редактора нот или запустил трек
+  setInterval(() => {
+    const gs = document.getElementById('gameScreen');
+    const es = document.getElementById('editorScreen');
+    const inGame = gs && getComputedStyle(gs).display !== 'none';
+    const inEditor = es && getComputedStyle(es).display !== 'none';
+    if (inGame || inEditor) {
+      allPaintScreens.forEach(s => { s.style.display = 'none'; });
+    } else if (activePaintScreen && activePaintScreen.style.display === 'none') {
+      activePaintScreen.style.display = 'flex';
+      if (activePaintScreen === scrEditorHub) renderPlayerLevelsList();
+    }
+    // Обновляем ник на кнопке профиля на главном экране
+    const acc = JSON.parse(localStorage.getItem('neon_storm_account') || 'null');
+    const accBtn = document.getElementById('nsHomeAccBtn');
+    if (accBtn) {
+      accBtn.textContent = acc ? `👤 ${acc.flag || '🇷🇺'} ${acc.nick} (${acc.pp} PP)` : '👤 Войти / Регистрация';
+    }
+  }, 150);
+
+  // Заполнение окна «УРОВНИ ИГРОКА» (Экран 3)
+  function renderPlayerLevelsList() {
+    const box = document.getElementById('nsPlayerLevelsContainer');
+    if (!box) return;
+    box.innerHTML = '';
+    const lvls = (typeof savedLevels !== 'undefined' && Array.isArray(savedLevels)) ? savedLevels : new Array();
+    if (!lvls.length) {
+      box.innerHTML = '<div style="color:#64748b;font-size:14px">Пока нет сохранённых уровней. Нажми «🛠️ Редактор» сверху, чтобы создать первый!</div>';
+      return;
+    }
+    lvls.forEach((lvl, idx) => {
+      const stars = typeof calcStars === 'function' ? calcStars(lvl.notes) : '5.00';
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;background:#0f172a;border:1px solid #334155;padding:12px 16px;border-radius:10px;gap:10px;flex-wrap:wrap';
+      row.innerHTML = `
+        <div>
+          <b style="font-size:16px;color:#f8fafc">${lvl.title}</b>
+          <div style="font-size:12px;color:#94a3b8;margin-top:2px">
+            <span style="color:#facc15;font-weight:700">${stars} ★</span> • ${lvl.bpm || 128} BPM • ${(lvl.notes || new Array()).length} нот
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" style="border-color:#facc15;color:#fef08a" onclick="downloadAndApplyLevelMusic('${lvl.title.replace(/'/g, '')}', null)">🎵 Музыка</button>
+          <button class="btn" style="border-color:#a855f7;color:#e9d5ff" id="edMapBtn_${idx}">✏️ Править</button>
+          <button class="btn" style="background:#0284c7;border:none" id="playMapBtn_${idx}">▶ Играть</button>
+        </div>
+      `;
+      box.appendChild(row);
+      document.getElementById(`playMapBtn_${idx}`).onclick = () => {
+        if (typeof startGame === 'function') startGame(lvl);
+      };
+      document.getElementById(`edMapBtn_${idx}`).onclick = () => {
+        if (typeof openEditor === 'function') openEditor(idx);
+      };
+    });
+  }
+
+  // Заполнение окна «УРОВНИ» (Экран 4 — Онлайн-уровни)
+  async function renderOnlineLevelsList() {
+    const box = document.getElementById('nsOnlineLevelsContainer');
+    if (!box) return;
+    box.innerHTML = '<div style="color:#94a3b8;font-size:13px">Загрузка онлайн-уровней из облака...</div>';
+    try {
+      const r = await fetch('https://jsonblob.com');
+      if (r.ok) {
+        const d = await r.json();
+        if (Array.isArray(d.levels) && d.levels.length) {
+          localStorage.setItem('neon_mania_online_cache', JSON.stringify(d.levels));
+        }
+      }
+    } catch (e) {}
+
+    const list = JSON.parse(localStorage.getItem('neon_mania_online_cache') || 'null') || new Array();
+    box.innerHTML = '';
+    if (!list.length) {
+      box.innerHTML = '<div style="color:#64748b;font-size:14px">В облаке пока нет опубликованных уровней. Выложи свой из редактора!</div>';
+      return;
+    }
+    list.forEach((lvl, idx) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;background:#0f172a;border:1px solid #334155;padding:12px 16px;border-radius:10px;gap:10px;flex-wrap:wrap';
+      row.innerHTML = `
+        <div>
+          <b style="font-size:16px;color:#f8fafc">${lvl.title}</b>
+          <div style="font-size:12px;color:#94a3b8;margin-top:2px">
+            Автор: <b style="color:#38bdf8">${lvl.author || 'Limusine'}</b> • <span style="color:#facc15;font-weight:700">${lvl.stars || '5.00'} ★</span> • ${lvl.bpm || 128} BPM
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" style="border-color:#facc15;color:#fef08a" id="dlOnMus_${idx}">🎵 Скачать музыку</button>
+          <button class="btn" style="background:#0284c7;border:none" id="playOnLvl_${idx}">▶ Играть</button>
+        </div>
+      `;
+      box.appendChild(row);
+      document.getElementById(`dlOnMus_${idx}`).onclick = () => {
+        if (typeof downloadAndApplyLevelMusic === 'function') downloadAndApplyLevelMusic(lvl.title, lvl.audioDataUrl);
+      };
+      document.getElementById(`playOnLvl_${idx}`).onclick = () => {
+        if (typeof playOnlineNow === 'function') playOnlineNow(idx);
+        else if (typeof startGame === 'function') startGame(lvl);
+      };
+    });
+  }
+
+  // Привязываем навигацию кнопок всех 4 экранов
+  document.getElementById('nsGoHubBtn').onclick = () => showPaintScreen(scrHub);
+  document.getElementById('nsGoSettingsBtn').onclick = () => {
+    const sBtn = Array.from(document.querySelectorAll('button')).find(b => b.id !== 'nsGoSettingsBtn' && b.textContent.includes('Настройки'));
+    if (sBtn) sBtn.click();
+  };
+  document.getElementById('nsHomeAccBtn').onclick = () => {
+    const aBtn = Array.from(document.querySelectorAll('#menuScreen button')).find(b => b.textContent.includes('Войти') || b.textContent.includes('PP)'));
+    if (aBtn) aBtn.click();
+  };
+
+  document.getElementById('nsHubEditorBtn').onclick = () => showPaintScreen(scrEditorHub);
+  document.getElementById('nsHubOnlineBtn').onclick = () => showPaintScreen(scrOnlineHub);
+  document.getElementById('nsHubBackBtn').onclick = () => showPaintScreen(scrHome);
+
+  document.getElementById('nsOpenStudioBtn').onclick = () => {
+    if (typeof openEditor === 'function') openEditor(-1);
+  };
+  document.getElementById('nsImportMapBtn').onclick = () => {
+    const imp = document.getElementById('importFile');
+    if (imp) imp.click();
+  };
+  document.getElementById('nsEdHubBackBtn').onclick = () => showPaintScreen(scrHub);
+
+  document.getElementById('nsOnlineTopBtn').onclick = () => {
+    const tBtn = Array.from(document.querySelectorAll('#menuScreen button')).find(b => b.textContent.includes('Топ PP'));
+    if (tBtn) tBtn.click();
+  };
+  document.getElementById('nsOnlineRefreshBtn').onclick = renderOnlineLevelsList;
+  document.getElementById('nsOnHubBackBtn').onclick = () => showPaintScreen(scrHub);
+})();
 </script>
 </body>
 </html>
+
