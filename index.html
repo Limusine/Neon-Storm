@@ -2355,6 +2355,89 @@
   }, 35);
 })();
 </script>
+<script>
+// === ФИКС ЖИВОГО КОМБО (0x -> РЕАЛЬНОЕ КОМБО) И ОТСТУПА СЛЕВА ===
+(function() {
+  // 1. Опускаем левый лидерборд на top: 108px, чтобы не наезжал на «Пауза / Выход: ESC»
+  const fixPos = () => {
+    const lb = document.getElementById('realInGameLeaderboard');
+    if (lb) lb.style.top = '108px';
+  };
+  fixPos();
+  setInterval(fixPos, 500);
 
+  // 2. Вспомогательная функция чтения реального комбо из stats.combo или текста на экране
+  function readRealCombo() {
+    if (typeof stats !== 'undefined' && stats && typeof stats.combo === 'number') {
+      return stats.combo;
+    }
+    const el = document.getElementById('hudCombo') || document.getElementById('comboDisplay');
+    if (el) {
+      const m = el.textContent.match(/\d+/);
+      if (m) return parseInt(m.at(0), 10) || 0;
+    }
+    return 0;
+  }
+
+  // Трекаем реальное максимальное комбо за текущую попытку
+  let sessionMaxCombo = 0;
+  let wasInGame = false;
+
+  setInterval(() => {
+    const gs = document.getElementById('gameScreen');
+    const inGame = gs && getComputedStyle(gs).display !== 'none';
+    if (!inGame) {
+      wasInGame = false;
+      return;
+    }
+    if (!wasInGame) {
+      sessionMaxCombo = 0;
+      wasInGame = true;
+    }
+
+    const curCombo = readRealCombo();
+    if (curCombo > sessionMaxCombo) sessionMaxCombo = curCombo;
+
+    // Подменяем «0x» в активной строке игрока в левом лидерборде на реальное живое комбо
+    const lb = document.getElementById('realInGameLeaderboard');
+    if (lb && getComputedStyle(lb).display !== 'none') {
+      const cards = lb.querySelectorAll(':scope > div');
+      cards.forEach(card => {
+        if (card.style.borderRightColor === 'rgb(56, 189, 248)' || card.style.borderRight.includes('38bdf8')) {
+          const spans = card.querySelectorAll('div:last-child span');
+          if (spans.length >= 2) {
+            spans.item(1).textContent = `${curCombo}x`;
+          }
+        }
+      });
+    }
+  }, 50);
+
+  // 3. При завершении карты записываем честное sessionMaxCombo в историю рекордов этой карты
+  const prevFinish = window.finishGame;
+  if (typeof prevFinish === 'function') {
+    window.finishGame = async function() {
+      const finalMax = Math.max(sessionMaxCombo, (typeof stats !== 'undefined' && stats && stats.maxCombo) ? stats.maxCombo : 0);
+      await prevFinish.apply(this, arguments);
+      try {
+        if (typeof currentLevel === 'undefined' || !currentLevel) return;
+        const key = currentLevel.title.replace(/\s*\[\d+\.\d+x\]$/, '').trim();
+        const db = JSON.parse(localStorage.getItem('neon_map_records_v1') || '{}');
+        if (Array.isArray(db[key]) && db[key].length && finalMax > 0) {
+          // Обновляем комбо у только что сохранённой свежей попытки (с самой новой датой)
+          let newestIdx = 0;
+          for (let i = 1; i < db[key].length; i++) {
+            if ((db[key].at(i).date || 0) > (db[key].at(newestIdx).date || 0)) newestIdx = i;
+          }
+          if ((db[key].at(newestIdx).combo || 0) === 0) {
+            db[key].at(newestIdx).combo = finalMax;
+            localStorage.setItem('neon_map_records_v1', JSON.stringify(db));
+          }
+        }
+      } catch (e) {}
+    };
+  }
+})();
+</script>
 </body>
 </html>
