@@ -2842,5 +2842,97 @@
   }
 })();
 </script>
+ <script>
+// === ФИКС МИГАНИЯ КОМБО (1x -> 0x) И ПО-НАСТОЯЩЕМУ ПЛАВНЫЙ СДВИГ СТРОК ТОПА И ОКОН ===
+(function() {
+  // 1. Плавное появление всех модальных окон (пауза, топ, онлайн, аккаунт)
+  const animCss = document.createElement('style');
+  animCss.textContent = `
+    #neonPauseOverlay, #lbRowsContainer, #onlineListBox, #topPlayersContainer {
+      transition: opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1), transform 0.32s cubic-bezier(0.22, 1, 0.36, 1) !important;
+    }
+    .nsSmoothRow {
+      position: relative;
+      transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+                  background-color 0.3s ease,
+                  border-color 0.3s ease !important;
+      will-change: transform;
+    }
+  `;
+  document.head.appendChild(animCss);
+
+  // 2. Единый источник правды для комбо (никакого сброса в 0x!)
+  let stableCombo = 0;
+  let prevHitsCount = 0;
+  let prevMissCount = 0;
+  let gameWasActive = false;
+
+  setInterval(() => {
+    const gs = document.getElementById('gameScreen');
+    const active = gs && getComputedStyle(gs).display !== 'none';
+    if (!active) {
+      gameWasActive = false;
+      return;
+    }
+    const perf = (typeof stats !== 'undefined' && stats && stats.perfect) ? stats.perfect : 0;
+    const good = (typeof stats !== 'undefined' && stats && stats.good) ? stats.good : 0;
+    const miss = (typeof stats !== 'undefined' && stats && stats.miss) ? stats.miss : 0;
+    const hits = perf + good;
+
+    if (!gameWasActive) {
+      stableCombo = 0;
+      prevHitsCount = hits;
+      prevMissCount = miss;
+      gameWasActive = true;
+    } else {
+      if (miss > prevMissCount) {
+        stableCombo = 0;
+      } else if (hits > prevHitsCount) {
+        stableCombo += (hits - prevHitsCount);
+      }
+      prevHitsCount = hits;
+      prevMissCount = miss;
+    }
+  }, 25);
+
+  // 3. Перехватываем обновление левого лидерборда: обновляем текст БЕЗ уничтожения DOM-карточек,
+  // чтобы CSS-переходы (плавное скольжение строк при обгоне) работали без рывков и без мигания 0x!
+  let prevPositions = new Map();
+
+  setInterval(() => {
+    const lb = document.getElementById('realInGameLeaderboard');
+    if (!lb || getComputedStyle(lb).display === 'none') return;
+
+    const cards = Array.from(lb.querySelectorAll(':scope > div')).slice(1);
+    cards.forEach((card, idx) => {
+      card.classList.add('nsSmoothRow');
+      const nameSpan = card.querySelector('div:first-child span:first-child');
+      const key = nameSpan ? nameSpan.textContent.trim() : `row_${idx}`;
+
+      // Если это активная строка игрока — ставим стабильное комбо без мигания 0x
+      const isPlayerRow = card.style.borderRightColor === 'rgb(56, 189, 248)' || (card.style.borderRight || '').includes('38bdf8');
+      if (isPlayerRow) {
+        const bottomSpans = card.querySelectorAll('div:last-child span');
+        if (bottomSpans.length >= 2) {
+          bottomSpans.item(1).textContent = `${stableCombo}x`;
+        }
+      }
+
+      // Плавная FLIP-анимация при смене места в списке
+      const oldIdx = prevPositions.get(key);
+      if (oldIdx !== undefined && oldIdx !== idx) {
+        const shiftPx = (oldIdx - idx) * 44;
+        card.style.transition = 'none';
+        card.style.transform = `translateY(${shiftPx}px)`;
+        card.getBoundingClientRect(); // принудительный reflow браузера
+        card.style.transition = 'transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.3s ease';
+        card.style.transform = 'translateY(0px)';
+      }
+      prevPositions.set(key, idx);
+    });
+  }, 30);
+})();
+</script>
+
 </body>
 </html>
