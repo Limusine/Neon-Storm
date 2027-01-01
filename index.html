@@ -788,7 +788,7 @@
     for (let l = 0; l < 4; l++) {
       const lx = startX + l * laneW;
       gCtx.strokeStyle = '#1e293b'; gCtx.strokeRect(lx, 0, laneW, H);
-      if (laneFlash.at(l) > 0.01) { gCtx.fillStyle = `${lvlCol}33`; gCtx.fillRect(lx, hitY - 120, laneW, 135); laneFlash[l] *= 0.85; }
+  laneFlash[l] = 0;
       gCtx.fillStyle = '#1e293b'; gCtx.fillRect(lx + 4, hitY - 12, laneW - 8, 24);
       gCtx.fillStyle = '#fff'; gCtx.font = 'bold 15px sans-serif'; gCtx.textAlign = 'center'; gCtx.fillText(labels.at(l), lx + laneW / 2, hitY + 5);
     }
